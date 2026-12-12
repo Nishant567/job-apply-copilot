@@ -11,6 +11,7 @@ import re
 import threading
 import time
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,7 @@ from .personalizer import (
     extract_hr_phones,
     parse_skills,
 )
+from .scheduler import DailyCloudScheduler
 
 
 class AppState:
@@ -65,6 +67,7 @@ class AppState:
         ensure_directories()
         self.db = db or Database()
         self.worker = worker or BrowserWorker()
+        self.scheduler = DailyCloudScheduler(self.db, self.worker)
         self.access_pin = (
             access_pin if access_pin is not None else os.environ.get("COPILOT_ACCESS_PIN", "")
         ).strip()
@@ -126,7 +129,17 @@ def create_handler(state: AppState):
             if not state.access_pin:
                 return True
             header_pin = (self.headers.get("X-Copilot-Pin") or "").strip()
-            return bool(header_pin and hmac.compare_digest(header_pin, state.access_pin))
+            if header_pin and hmac.compare_digest(header_pin, state.access_pin):
+                return True
+            raw_cookie = self.headers.get("Cookie") or ""
+            if raw_cookie:
+                c = SimpleCookie()
+                c.load(raw_cookie)
+                if "copilot_pin" in c:
+                    cookie_pin = c["copilot_pin"].value.strip()
+                    if hmac.compare_digest(cookie_pin, state.access_pin):
+                        return True
+            return False
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -138,6 +151,10 @@ def create_handler(state: AppState):
                 return self._serve_static(path)
             if path == "/api/auth-status":
                 return self._send_json({"pin_required": bool(state.access_pin)})
+            if path == "/api/auth-check":
+                if self._is_authorized():
+                    return self._send_json({"ok": True})
+                return self._send_json({"ok": False}, HTTPStatus.UNAUTHORIZED)
 
             if not self._is_authorized():
                 return self._send_json({"error": "PIN required", "pin_required": True}, HTTPStatus.UNAUTHORIZED)
@@ -148,6 +165,8 @@ def create_handler(state: AppState):
                         "profile": state.db.get_profile(),
                         "usage": state.db.get_daily_usage(),
                         "worker": state.worker.get_status(),
+                        "scheduler": state.scheduler.get_status(),
+                        "is_cloud_container": bool(os.environ.get("DISPLAY") and os.environ.get("ENABLE_CLOUD_SCHEDULER")),
                         "email_batch": dict(state.email_batch_status),
                         "gmail_cli_available": check_gmail_cli_available(),
                         "jobs": state.db.list_jobs(limit=120),
@@ -179,7 +198,15 @@ def create_handler(state: AppState):
             if path == "/api/verify-pin":
                 pin = str(data.get("pin") or "").strip()
                 if not state.access_pin or hmac.compare_digest(pin, state.access_pin):
-                    return self._send_json({"ok": True})
+                    raw = json.dumps({"ok": True}).encode("utf-8")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    if state.access_pin:
+                        self.send_header("Set-Cookie", f"copilot_pin={pin}; Path=/; HttpOnly; SameSite=Lax")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
                 return self._send_json({"ok": False, "error": "Incorrect PIN"}, HTTPStatus.UNAUTHORIZED)
 
             if not self._is_authorized():

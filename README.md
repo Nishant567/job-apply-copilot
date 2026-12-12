@@ -1,3 +1,13 @@
+---
+title: Daily Job Apply Studio
+emoji: 💼
+colorFrom: indigo
+colorTo: cyan
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Daily Job Apply Studio
 
 A human-paced job application and outreach dashboard for **Gmail**, **Naukri / Company Career Sites**, and **LinkedIn**.

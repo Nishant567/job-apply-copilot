@@ -335,6 +335,11 @@ async function refreshAll() {
   state.logs = data.logs || [];
   state.gmailCliAvailable = Boolean(data.gmail_cli_available);
 
+  const vncBtn = document.getElementById("btn-cloud-vnc");
+  if (vncBtn) {
+    vncBtn.hidden = !Boolean(data.is_cloud_container);
+  }
+
   renderUsage();
   renderWorkerAndBatch();
   renderEmails();

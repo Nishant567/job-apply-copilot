@@ -1,0 +1,130 @@
+"""Built-in 24/7 daily cloud scheduler for always-on container deployments."""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from .db import Database
+from .human_browser import BrowserWorker
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+class DailyCloudScheduler:
+    """Runs daily automated discovery, Gmail apply, and portal/LinkedIn checks at 10:00 AM IST."""
+
+    def __init__(self, db: Database, worker: BrowserWorker) -> None:
+        self.db = db
+        self.worker = worker
+        self.enabled = os.environ.get("ENABLE_CLOUD_SCHEDULER", "").lower() in ("1", "true", "yes")
+        self.target_hour_ist = int(os.environ.get("SCHEDULE_HOUR_IST") or 10)
+        self.last_run_date = ""
+        self.status: dict[str, Any] = {
+            "enabled": self.enabled,
+            "target_time_ist": f"{self.target_hour_ist:02d}:00 IST",
+            "last_run_date": "",
+            "last_result": None,
+        }
+        self._stop_event = threading.Event()
+        if self.enabled:
+            threading.Thread(target=self._loop, name="DailyCloudScheduler", daemon=True).start()
+
+    def get_status(self) -> dict[str, Any]:
+        return dict(self.status)
+
+    def run_once_now(self) -> dict[str, Any]:
+        """Execute one full cloud cycle safely using persisted container session."""
+        from cloud_runner import fetch_public_matching_jobs, send_daily_summary_email
+        from app.gmail_engine import compute_human_email_delay, dispatch_single_email
+        from app.linkedin_engine import run_linkedin_daily_batch, search_linkedin_hiring_posts, search_linkedin_people
+        from app.platforms_engine import run_multiplatform_daily_batch, search_all_platforms
+
+        profile = self.db.get_profile()
+        high_matches, feed_counts = fetch_public_matching_jobs(self.db, profile)
+
+        # If running in a container with Xvfb/Chrome, use the persistent logged-in BrowserWorker
+        portal_report: dict[str, Any] = {"ran": False, "reason": "Waiting for first browser sign-in"}
+        done_evt = threading.Event()
+
+        def _cloud_browser_job(page, worker):
+            nonlocal portal_report
+            try:
+                p_sum = search_all_platforms(
+                    page,
+                    worker,
+                    self.db,
+                    platforms=["naukri", "indeed", "workindia", "hirist", "shine", "foundit", "naukrigulf"],
+                    max_per_platform=8,
+                )
+                p_app = run_multiplatform_daily_batch(
+                    page,
+                    worker,
+                    self.db,
+                    platforms=["naukri", "indeed", "workindia", "hirist", "shine", "foundit", "naukrigulf"],
+                )
+                l_posts = search_linkedin_hiring_posts(page, worker, self.db, max_posts=10)
+                search_linkedin_people(page, worker, self.db, max_people=7)
+                l_sent = run_linkedin_daily_batch(page, worker, self.db)
+                portal_report = {
+                    "ran": True,
+                    "portals": p_sum,
+                    "portal_applied": p_app,
+                    "linkedin_posts": l_posts,
+                    "linkedin_sent": int(l_sent.get("sent") or 0),
+                    "human_gates": [],
+                }
+                return portal_report
+            finally:
+                done_evt.set()
+
+        if os.environ.get("RUN_BROWSER_IN_SCHEDULER", "true").lower() in ("1", "true", "yes"):
+            if self.worker.submit("Scheduled Daily Cloud Run", _cloud_browser_job):
+                done_evt.wait(timeout=600)
+
+        usage = self.db.get_daily_usage()
+        remaining = usage["gmail"]["remaining"]
+        candidates = [
+            e for e in self.db.list_emails(limit=50)
+            if e["status"] in ("approved", "pending_review")
+        ][:remaining]
+
+        sent_count = 0
+        sent_details: list[str] = []
+        errors: list[str] = []
+        for idx, item in enumerate(candidates):
+            res = dispatch_single_email(self.db, int(item["id"]), draft_only=False)
+            if res.get("ok"):
+                sent_count += 1
+                sent_details.append(f"{item['recipient_email']} ({item.get('company') or item.get('role_title')})")
+            else:
+                errors.append(res.get("error") or f"Failed {item['recipient_email']}")
+            if idx < len(candidates) - 1:
+                time.sleep(compute_human_email_delay())
+
+        send_daily_summary_email(
+            profile, sent_count, sent_details, high_matches, feed_counts, errors, portal_report
+        )
+        result = {
+            "sent_count": sent_count,
+            "high_matches": len(high_matches),
+            "portal_report": portal_report,
+        }
+        self.status["last_result"] = result
+        return result
+
+    def _loop(self) -> None:
+        while not self._stop_event.is_set():
+            now_ist = datetime.now(IST)
+            today_str = now_ist.strftime("%Y-%m-%d")
+            if now_ist.hour >= self.target_hour_ist and self.last_run_date != today_str:
+                self.last_run_date = today_str
+                self.status["last_run_date"] = today_str
+                try:
+                    self.run_once_now()
+                except Exception as exc:
+                    self.status["last_result"] = {"error": str(exc)}
+            self._stop_event.wait(60.0)

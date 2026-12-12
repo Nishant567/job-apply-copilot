@@ -300,6 +300,15 @@ class CopilotTests(unittest.TestCase):
             req_ok = Request(f"{base}/api/bootstrap", headers={"X-Copilot-Pin": "4829"})
             with _open(req_ok) as resp:
                 self.assertEqual(resp.status, 200)
+
+            req_auth_fail = Request(f"{base}/api/auth-check")
+            with self.assertRaises(HTTPError) as ctx2:
+                _open(req_auth_fail)
+            self.assertEqual(ctx2.exception.code, 401)
+
+            req_auth_cookie = Request(f"{base}/api/auth-check", headers={"Cookie": "copilot_pin=4829"})
+            with _open(req_auth_cookie) as resp:
+                self.assertEqual(resp.status, 200)
         finally:
             server.shutdown()
             server.server_close()
