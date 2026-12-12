@@ -48,12 +48,12 @@ _USER_AGENT = (
 
 
 def _core_tech_keyword(profile: dict[str, Any]) -> str:
-    """Pick a concise primary tech keyword phrase that works cleanly on all search engines."""
+    """Pick a concise primary tech keyword phrase without symbols (#) that search engines strip."""
     role = (profile.get("target_role") or "dotnet developer").lower()
     stack = (profile.get("tech_stack") or "").lower()
     if any(k in f"{role} {stack}" for k in (".net", "asp.net", "dotnet", "c#")):
-        return ".net c# developer"
-    skills = parse_skills(profile.get("tech_stack", ""))[:2]
+        return "dotnet developer"
+    skills = [s for s in parse_skills(profile.get("tech_stack", "")) if "#" not in s][:2]
     clean_role = (profile.get("target_role") or "software developer").split("/")[0].strip()
     return " ".join([clean_role] + skills).strip() or "software developer"
 
@@ -74,27 +74,27 @@ def build_harvest_queries(
     query_templates: dict[str, list[str]] = {
         "nexthire": [
             f'site:nexthire.in OR site:nexthire.co OR site:mynexthire.com {tech_kw}',
-            f'"nexthire" hiring {tech_kw} gmail.com',
+            f'"nexthire" hiring {tech_kw} "@gmail.com"',
         ],
         "hirist": [
             f'site:hirist.tech {tech_kw} {loc}',
-            f'site:hirist.tech .net OR c# hiring gmail.com',
+            f'site:hirist.tech hiring dotnet "send resume" OR "@gmail.com"',
         ],
         "apna": [
             f'site:apna.co {tech_kw} {loc}',
-            f'site:apna.co software developer hiring',
+            f'site:apna.co software developer hiring india',
         ],
         "glassdoor": [
             f'site:glassdoor.co.in {tech_kw} {loc}',
-            f'site:glassdoor.co.in hiring .net developer gmail.com',
+            f'site:glassdoor.co.in dotnet developer {loc}',
         ],
         "linkedin": [
-            f'site:linkedin.com/posts hiring {tech_kw} gmail.com',
-            f'site:linkedin.com/posts "send resume" OR "share cv" .net OR developer',
+            f'site:linkedin.com/posts hiring {tech_kw} "@gmail.com"',
+            f'site:linkedin.com/posts hiring "asp.net" OR "dotnet" "send resume" OR "hr@"',
         ],
         "instagram": [
-            f'site:instagram.com/p/ hiring developer gmail.com',
-            f'site:instagram.com/reel/ hiring developer OR it jobs gmail.com',
+            f'site:instagram.com/p/ hiring developer "@gmail.com"',
+            f'site:instagram.com/reel/ hiring "software developer" OR "it jobs" "@gmail.com"',
         ],
     }
     queries: list[tuple[str, str]] = []
