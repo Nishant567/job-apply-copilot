@@ -18,9 +18,21 @@ def main() -> None:
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
 
+    from app.db import Database
     from app.server import AppState
+    import os
 
-    state = AppState(access_pin=args.pin or None)
+    db = Database()
+    env_updates = {}
+    if os.environ.get("GMAIL_USER"):
+        env_updates["email"] = os.environ["GMAIL_USER"].strip()
+    if os.environ.get("GMAIL_APP_PASSWORD"):
+        env_updates["gmail_app_password"] = os.environ["GMAIL_APP_PASSWORD"].strip()
+        env_updates["gmail_mode"] = "smtp"
+    if env_updates:
+        db.update_profile(env_updates)
+
+    state = AppState(db=db, access_pin=args.pin or None)
     server = run_server(host=args.host, port=args.port, state=state)
     url = f"http://{args.host}:{args.port}"
     print(f"Job Apply Copilot running at {url}")
