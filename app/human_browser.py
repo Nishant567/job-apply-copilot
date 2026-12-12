@@ -51,7 +51,7 @@ LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
     {"key": "weekday", "label": "Weekday", "login_url": "https://jobs.weekday.works/", "domains": ("weekday.works",), "auth_names": (), "group": "batch3"},
     {"key": "naukrigulf", "label": "NaukriGulf", "login_url": "https://www.naukrigulf.com/jobseeker/login", "domains": ("naukrigulf.com",), "auth_names": (), "group": "batch3"},
     {"key": "gulftalent", "label": "GulfTalent", "login_url": "https://www.gulftalent.com/candidates/login", "domains": ("gulftalent.com",), "auth_names": (), "group": "batch3"},
-    {"key": "instagram", "label": "Instagram (Reels & Posts)", "login_url": "https://www.instagram.com/accounts/login/", "domains": ("instagram.com",), "auth_names": ("sessionid", "ds_user_id"), "group": "batch3"},
+    {"key": "instagram", "label": "Instagram Jobs", "login_url": "https://www.instagram.com/accounts/login/", "domains": ("instagram.com",), "auth_names": ("sessionid", "ds_user_id"), "group": "batch3"},
 ]
 
 _ANALYTICS_COOKIE_PREFIXES = ("_ga", "_gid", "_gat", "_fbp", "_gcl", "__utma", "__utmb", "__utmc", "__utmz")

@@ -993,9 +993,11 @@ dialog.modal h3 {
 .login-tile-title {
   font-size: 0.88rem;
   font-weight: 700;
+}
+
+.login-tile .btn {
+  flex-shrink: 0;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 @media (prefers-reduced-motion: reduce) {
