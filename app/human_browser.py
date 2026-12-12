@@ -261,7 +261,7 @@ class BrowserWorker:
             self.status["human_prompt"] = (
                 f"Opened {labels} in Chrome. Sign in to any portals you want, then click Resume (or close Chrome when done)."
             )
-        for item in items:
+        for item in reversed(items):
             self._pending_login_tabs.put(item)
         return True
 
@@ -402,6 +402,7 @@ class BrowserWorker:
                 "user_data_dir": str(BROWSER_PROFILE_DIR),
                 "headless": headless,
                 "no_viewport": True,
+                "ignore_default_args": ["--enable-automation"],
                 "args": [
                     "--disable-blink-features=AutomationControlled",
                     "--disable-dev-shm-usage",
@@ -416,6 +417,7 @@ class BrowserWorker:
                 "user_data_dir": str(BROWSER_PROFILE_DIR),
                 "headless": headless,
                 "viewport": {"width": 1320, "height": 860},
+                "ignore_default_args": ["--enable-automation"],
                 "args": [
                     "--disable-blink-features=AutomationControlled",
                     "--start-maximized",

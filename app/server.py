@@ -261,14 +261,17 @@ def create_handler(state: AppState):
                     urls = [t["login_url"] for t in chosen]
                     labels = ", ".join(t["label"] for t in chosen)
                     worker.set_progress(0, len(urls), f"Opening login tab(s): {labels}...")
+                    # Open background tabs first so urls[0] is created last and becomes the active foreground tab.
+                    last_focus_page = page
                     try:
-                        page.goto(urls[0], wait_until="domcontentloaded", timeout=35000)
-                        page.bring_to_front()
+                        page.goto(urls[-1], wait_until="domcontentloaded", timeout=35000)
                     except Exception:
                         pass
-                    for idx, u in enumerate(urls[1:], start=2):
+                    worker.set_progress(1, len(urls), f"Opened 1/{len(urls)} tabs")
+                    for idx, u in enumerate(reversed(urls[:-1]), start=2):
                         human_delay(0.5, 1.0)
                         p_extra = page.context.new_page()
+                        last_focus_page = p_extra
                         try:
                             p_extra.goto(u, wait_until="domcontentloaded", timeout=30000)
                         except Exception:
@@ -276,7 +279,7 @@ def create_handler(state: AppState):
                         worker.set_progress(idx, len(urls), f"Opened {idx}/{len(urls)} tabs")
 
                     try:
-                        page.bring_to_front()
+                        last_focus_page.bring_to_front()
                     except Exception:
                         pass
 
