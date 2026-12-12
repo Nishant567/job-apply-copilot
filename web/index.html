@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daily Job Apply Studio</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+        </div>
+        <div>
+          <h1>Daily Job Apply Studio</h1>
+          <p class="subtitle">Human-paced applications across Gmail, Naukri, Company Sites &amp; LinkedIn</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="btn-open-login" class="btn btn-secondary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          Open Browser &amp; Log In
+        </button>
+        <button type="button" id="btn-theme-toggle" class="btn btn-pill-toggle" aria-label="Toggle color theme">
+          <span id="theme-icon" aria-hidden="true">🌙</span>
+          <span id="theme-label">Dark Mode</span>
+        </button>
+      </div>
+    </header>
+
+    <section id="human-alert" class="alert-banner" hidden aria-live="polite">
+      <div class="alert-content">
+        <strong id="alert-title">Browser Needs Your Attention</strong>
+        <p id="alert-message"></p>
+      </div>
+      <div class="alert-actions">
+        <button type="button" id="btn-resume-human" class="btn btn-primary">I Completed It — Resume</button>
+        <button type="button" id="btn-stop-worker" class="btn btn-danger">Stop Task</button>
+      </div>
+    </section>
+
+    <section id="worker-bar" class="status-strip" aria-live="polite">
+      <div class="status-dot" id="worker-dot" data-state="idle"></div>
+      <span id="worker-status-text">Ready — No browser task running</span>
+      <span id="worker-progress-text" class="muted"></span>
+      <button type="button" id="btn-stop-inline" class="btn btn-small btn-danger" hidden>Stop</button>
+    </section>
+
+    <section class="stats-grid" aria-label="Daily Progress">
+      <article class="stat-card card-gmail">
+        <div class="stat-top">
+          <span class="stat-pill pill-gmail">Gmail</span>
+          <span class="stat-pct" id="pct-gmail">0%</span>
+        </div>
+        <span class="stat-label">Gmail Applied Today</span>
+        <div class="stat-value"><span id="stat-gmail-used">0</span> <span class="stat-of">/ <span id="stat-gmail-limit">10</span></span></div>
+        <div class="progress-track"><div class="progress-fill fill-gmail" id="bar-gmail"></div></div>
+      </article>
+
+      <article class="stat-card card-naukri">
+        <div class="stat-top">
+          <span class="stat-pill pill-naukri">Naukri &amp; Sites</span>
+          <span class="stat-pct" id="pct-naukri">0%</span>
+        </div>
+        <span class="stat-label">High-Match Applies Today</span>
+        <div class="stat-value"><span id="stat-naukri-used">0</span> <span class="stat-of">/ <span id="stat-naukri-limit">10</span></span></div>
+        <div class="progress-track"><div class="progress-fill fill-naukri" id="bar-naukri"></div></div>
+      </article>
+
+      <article class="stat-card card-linkedin">
+        <div class="stat-top">
+          <span class="stat-pill pill-linkedin">LinkedIn</span>
+          <span class="stat-pct" id="pct-linkedin">0%</span>
+        </div>
+        <span class="stat-label">Connections &amp; Outreach Today</span>
+        <div class="stat-value"><span id="stat-linkedin-used">0</span> <span class="stat-of">/ <span id="stat-linkedin-limit">7</span></span></div>
+        <div class="progress-track"><div class="progress-fill fill-linkedin" id="bar-linkedin"></div></div>
+      </article>
+
+      <article class="stat-card card-total">
+        <div class="stat-top">
+          <span class="stat-pill pill-total">Overview</span>
+          <span class="stat-pct">Live</span>
+        </div>
+        <span class="stat-label">All-Time Total Sent</span>
+        <div class="stat-value" id="stat-total-all">0</div>
+        <p class="stat-hint" id="stat-resume-badge">Resume: Not uploaded yet</p>
+      </article>
+    </section>
+
+    <nav class="tabs-shell" aria-label="Workspace Sections">
+      <div role="tablist" aria-label="Job Copilot Views" class="tablist">
+        <button type="button" role="tab" id="tab-gmail" aria-selected="true" tabindex="0" data-panel="panel-gmail" data-channel="gmail">
+          <span class="tab-dot dot-gmail" aria-hidden="true"></span>
+          Gmail (10/Day)
+        </button>
+        <button type="button" role="tab" id="tab-naukri" aria-selected="false" tabindex="-1" data-panel="panel-naukri" data-channel="naukri">
+          <span class="tab-dot dot-naukri" aria-hidden="true"></span>
+          Naukri &amp; Sites
+        </button>
+        <button type="button" role="tab" id="tab-linkedin" aria-selected="false" tabindex="-1" data-panel="panel-linkedin" data-channel="linkedin">
+          <span class="tab-dot dot-linkedin" aria-hidden="true"></span>
+          LinkedIn
+        </button>
+        <button type="button" role="tab" id="tab-profile" aria-selected="false" tabindex="-1" data-panel="panel-profile" data-channel="profile">
+          <span class="tab-dot dot-profile" aria-hidden="true"></span>
+          Profile &amp; Resume
+        </button>
+        <button type="button" role="tab" id="tab-logs" aria-selected="false" tabindex="-1" data-panel="panel-logs" data-channel="logs">
+          <span class="tab-dot dot-logs" aria-hidden="true"></span>
+          Activity Log
+        </button>
+      </div>
+    </nav>
+
+    <main>
+      <!-- TAB 1: GMAIL -->
+      <section id="panel-gmail" role="tabpanel" aria-labelledby="tab-gmail" class="panel">
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Daily Gmail Job Applications</h2>
+              <p class="muted">Sends personalized, human-written emails with your Resume PDF attached at random intervals (35–85s apart).</p>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btn-add-hr-emails" class="btn btn-secondary">+ Add HR / Recruiter Emails</button>
+              <button type="button" id="btn-run-gmail-daily" class="btn btn-gmail">Send Today's 10 Gmail Applies</button>
+              <button type="button" id="btn-stop-gmail-daily" class="btn btn-danger" hidden>Stop Batch</button>
+            </div>
+          </div>
+
+          <div id="gmail-resume-warning" class="alert-banner" hidden>
+            <div class="alert-content">
+              <strong>Resume PDF Required Before Sending</strong>
+              <p>Please upload your Resume PDF in the <strong>Profile &amp; Resume</strong> tab so every targeted HR email automatically includes your resume.</p>
+            </div>
+          </div>
+
+          <div id="gmail-batch-banner" class="info-banner" hidden></div>
+
+          <div class="extractor-bar">
+            <div class="field" style="flex: 1 1 280px;">
+              <label for="inp-extract-url">Extract Public HR Emails &amp; Mobile Numbers from Naukri / Hiring Page URL</label>
+              <input type="url" id="inp-extract-url" value="https://www.naukri.com/stealth" placeholder="https://www.naukri.com/stealth or any Naukri/company page URL" autocorrect="off" autocapitalize="none" spellcheck="false">
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btn-extract-url" class="btn btn-secondary">Extract HR from URL</button>
+              <button type="button" id="btn-scan-linkedin-posts" class="btn btn-secondary">Scan LinkedIn Hiring Posts</button>
+            </div>
+          </div>
+
+          <div tabindex="0" role="region" aria-label="Queued Gmail applications" class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Company &amp; Role</th>
+                  <th>Recruiter Email</th>
+                  <th>Email Subject</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-emails"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: NAUKRI & COMPANY SITES -->
+      <section id="panel-naukri" role="tabpanel" aria-labelledby="tab-naukri" class="panel" hidden>
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Naukri &amp; Company Career Site Finder</h2>
+              <p class="muted">Batch apply targets only high-match roles meeting your minimum match % (default 60%). Company forms auto-fill and pause for your final Submit.</p>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btn-add-manual-job" class="btn btn-secondary">+ Paste Job / JD</button>
+              <select id="portal-select" aria-label="Select Job Portal" class="portal-select">
+                <option value="all">All 15 Portals (Naukri + Indeed + WorkIndia + Hirist + Shine + More)</option>
+                <option value="naukri">1. Naukri.com (Max 10/day)</option>
+                <option value="indeed">2. Indeed India (Max 8/day)</option>
+                <option value="workindia">3. WorkIndia (Max 8/day)</option>
+                <option value="hirist">4. Hirist.tech (Max 8/day)</option>
+                <option value="instahyre">5. Instahyre (Max 8/day)</option>
+                <option value="shine">6. Shine.com (Max 8/day)</option>
+                <option value="cutshort">7. Cutshort (Max 8/day)</option>
+                <option value="foundit">8. Foundit / Monster (Max 8/day)</option>
+                <option value="apna">9. Apna Jobs (Max 8/day)</option>
+                <option value="timesjobs">10. TimesJobs (Max 8/day)</option>
+                <option value="wellfound">11. Wellfound (Max 6/day)</option>
+                <option value="glassdoor">12. Glassdoor India (Max 6/day)</option>
+                <option value="weekday">13. Weekday (Max 6/day)</option>
+                <option value="naukrigulf">14. NaukriGulf (Max 6/day)</option>
+                <option value="gulftalent">15. GulfTalent (Max 6/day)</option>
+              </select>
+              <button type="button" id="btn-search-naukri" class="btn btn-secondary">Search Selected Portal</button>
+              <button type="button" id="btn-apply-naukri-daily" class="btn btn-naukri">Apply High-Match Across Portals</button>
+            </div>
+          </div>
+
+          <div id="portal-usage-pills" class="portal-pills-row"></div>
+
+          <div tabindex="0" role="region" aria-label="Matched Jobs List" class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Role &amp; Company</th>
+                  <th>Match</th>
+                  <th>Skills Found</th>
+                  <th>Channel / HR Email</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-jobs"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: LINKEDIN CONNECTIONS & FOLLOWERS -->
+      <section id="panel-linkedin" role="tabpanel" aria-labelledby="tab-linkedin" class="panel" hidden>
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>LinkedIn Connections, Followers &amp; Outreach</h2>
+              <p class="muted">Prioritizes your existing Connections &amp; Followers (safe, no weekly invite cap) with personalized vacancy/referral messages (5–10/day).</p>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btn-add-linkedin-person" class="btn btn-secondary">+ Add Person</button>
+              <button type="button" id="btn-search-linkedin" class="btn btn-secondary">Find Connections &amp; Followers</button>
+              <button type="button" id="btn-run-linkedin-daily" class="btn btn-linkedin">Message Daily Batch</button>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="field">
+              <label for="linkedin-audience">Who to Reach Out To</label>
+              <select id="linkedin-audience">
+                <option value="connections_and_followers">My Connections &amp; Followers (Recommended — Safe)</option>
+                <option value="both">Connections &amp; Followers First, Then New Leads</option>
+                <option value="new_people">New Recruiters &amp; Hiring Leads Only</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="linkedin-custom-query">Optional Filter Keywords (e.g. .NET, HR, Razorpay)</label>
+              <input type="search" id="linkedin-custom-query" placeholder="Leave blank to scan your Connections & Followers automatically" autocorrect="off" autocapitalize="none" spellcheck="false">
+            </div>
+          </div>
+
+          <div tabindex="0" role="region" aria-label="LinkedIn Contacts Queue" class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Person &amp; Headline</th>
+                  <th>Company</th>
+                  <th>Type</th>
+                  <th>Personalized Note / Message</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-linkedin"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: PROFILE & RESUME -->
+      <section id="panel-profile" role="tabpanel" aria-labelledby="tab-profile" class="panel" hidden>
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Your Job Profile, Resume &amp; Daily Safety Sliders</h2>
+              <p class="muted">Personalizes your job matching, Gmail emails, company career forms, and LinkedIn outreach.</p>
+            </div>
+          </div>
+
+          <form id="form-profile" novalidate>
+            <div class="form-grid">
+              <fieldset>
+                <legend>Personal &amp; Contact Details</legend>
+                <div class="field">
+                  <label for="pf-full-name">Full Name <span aria-hidden="true">*</span></label>
+                  <input type="text" id="pf-full-name" name="full_name" autocomplete="name" required data-error="err-full-name">
+                  <div id="err-full-name" class="error-msg">Please enter your full name.</div>
+                </div>
+                <div class="field">
+                  <label for="pf-email">Your Gmail Address <span aria-hidden="true">*</span></label>
+                  <span id="hint-email" class="hint">Used as sender email and to pre-fill career forms</span>
+                  <input type="email" id="pf-email" name="email" autocomplete="email" required aria-describedby="hint-email" data-error="err-email" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  <div id="err-email" class="error-msg">Enter a valid Gmail address (like you@gmail.com).</div>
+                </div>
+                <div class="field">
+                  <label for="pf-phone">Phone Number</label>
+                  <input type="tel" id="pf-phone" name="phone" autocomplete="tel" placeholder="+91 98XXXXXXXX">
+                </div>
+                <div class="field">
+                  <label for="pf-linkedin">Your LinkedIn Profile URL</label>
+                  <input type="url" id="pf-linkedin" name="linkedin_url" placeholder="https://www.linkedin.com/in/yourname" autocorrect="off" autocapitalize="none" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="pf-github">GitHub / Portfolio URL</label>
+                  <input type="url" id="pf-github" name="github_url" placeholder="https://github.com/yourname" autocorrect="off" autocapitalize="none" spellcheck="false">
+                </div>
+              </fieldset>
+
+              <fieldset>
+                <legend>Target Role &amp; Tech Stack</legend>
+                <div class="field">
+                  <label for="pf-role">Target Job Role <span aria-hidden="true">*</span></label>
+                  <span id="hint-role" class="hint">Example: ASP.NET Core Developer, .NET Software Engineer</span>
+                  <input type="text" id="pf-role" name="target_role" required aria-describedby="hint-role" data-error="err-role">
+                  <div id="err-role" class="error-msg">Please enter your target job role.</div>
+                </div>
+                <div class="field">
+                  <label for="pf-stack">Tech Stack &amp; Key Skills <span aria-hidden="true">*</span></label>
+                  <span id="hint-stack" class="hint">Comma-separated: C#, ASP.NET Core 8, SQL Server 2022, Azure</span>
+                  <input type="text" id="pf-stack" name="tech_stack" required aria-describedby="hint-stack" data-error="err-stack">
+                  <div id="err-stack" class="error-msg">Please list your main tech skills.</div>
+                </div>
+                <div class="two-col">
+                  <div class="field">
+                    <label for="pf-exp">Experience (Years)</label>
+                    <input type="text" id="pf-exp" name="experience_years" placeholder="e.g. 3">
+                  </div>
+                  <div class="field">
+                    <label for="pf-notice">Notice Period</label>
+                    <input type="text" id="pf-notice" name="notice_period" placeholder="30 Days">
+                  </div>
+                </div>
+                <div class="two-col">
+                  <div class="field">
+                    <label for="pf-current-ctc">Current CTC</label>
+                    <input type="text" id="pf-current-ctc" name="current_ctc" placeholder="e.g. 8 LPA">
+                  </div>
+                  <div class="field">
+                    <label for="pf-expected-ctc">Expected CTC</label>
+                    <input type="text" id="pf-expected-ctc" name="expected_ctc" placeholder="e.g. 12 LPA">
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="pf-locations">Preferred Locations</label>
+                  <input type="text" id="pf-locations" name="preferred_locations" placeholder="Noida, Greater Noida, Delhi NCR, Bengaluru, Remote">
+                </div>
+                <div class="field">
+                  <label for="pf-companies">Target Companies (Optional)</label>
+                  <input type="text" id="pf-companies" name="target_companies" placeholder="e.g. Microsoft, TCS, Infosys, Deloitte, Razorpay">
+                </div>
+              </fieldset>
+            </div>
+
+            <fieldset class="mt-gap">
+              <legend>Resume &amp; Short Pitch</legend>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="pf-resume-file">Upload Resume (PDF or DOCX)</label>
+                  <span id="resume-current-label" class="hint">No resume uploaded yet</span>
+                  <input type="file" id="pf-resume-file" accept=".pdf,.doc,.docx,.txt">
+                </div>
+                <div class="field">
+                  <label for="pf-summary">2-Line Highlight About Your Work</label>
+                  <span id="hint-summary" class="hint">Added naturally to your personalized emails</span>
+                  <textarea id="pf-summary" name="resume_summary" rows="3" aria-describedby="hint-summary"></textarea>
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset class="mt-gap">
+              <legend>Gmail Method &amp; Sleek Daily Safety Sliders</legend>
+              <div class="form-grid">
+                <div>
+                  <div class="field">
+                    <label for="pf-gmail-mode">Gmail Method</label>
+                    <select id="pf-gmail-mode" name="gmail_mode">
+                      <option value="auto">Auto (App Password if set, otherwise Gmail Plugin)</option>
+                      <option value="cli">Gmail Plugin Only (Antigravity OAuth)</option>
+                      <option value="smtp">Gmail App Password (Direct Send Anywhere)</option>
+                    </select>
+                  </div>
+                  <div class="field mt-gap-sm">
+                    <label for="pf-app-pass">Gmail 16-Character App Password (Optional)</label>
+                    <span id="hint-app-pass" class="hint">Only needed if running standalone without the Gmail plugin</span>
+                    <input type="password" id="pf-app-pass" name="gmail_app_password" autocomplete="off" aria-describedby="hint-app-pass" placeholder="xxxx xxxx xxxx xxxx">
+                  </div>
+                  <div class="field mt-gap-sm">
+                    <label for="pf-li-audience">Default LinkedIn Outreach Focus</label>
+                    <select id="pf-li-audience" name="linkedin_audience">
+                      <option value="connections_and_followers">My Connections &amp; Followers Mainly (Recommended)</option>
+                      <option value="both">Connections/Followers First, Then New Leads</option>
+                      <option value="new_people">New Recruiters &amp; Leads</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="sliders-stack">
+                  <div class="slider-card">
+                    <div class="slider-head">
+                      <label for="pf-lim-gmail">Daily Gmail Limit</label>
+                      <span class="slider-badge badge-gmail" id="val-lim-gmail">10 / day</span>
+                    </div>
+                    <input type="range" class="sleek-slider slider-gmail" id="pf-lim-gmail" name="daily_gmail_limit" min="1" max="10" value="10">
+                    <div class="slider-scale"><span>1</span><span>5</span><span>10 max</span></div>
+                  </div>
+
+                  <div class="slider-card">
+                    <div class="slider-head">
+                      <label for="pf-lim-linkedin">Daily LinkedIn Limit (Safe: 5–10)</label>
+                      <span class="slider-badge badge-linkedin" id="val-lim-linkedin">7 / day</span>
+                    </div>
+                    <input type="range" class="sleek-slider slider-linkedin" id="pf-lim-linkedin" name="daily_linkedin_limit" min="1" max="10" value="7">
+                    <div class="slider-scale"><span>1</span><span>5–7 safe</span><span>10 max</span></div>
+                  </div>
+
+                  <div class="slider-card">
+                    <div class="slider-head">
+                      <label for="pf-lim-naukri">Daily Naukri Limit</label>
+                      <span class="slider-badge badge-naukri" id="val-lim-naukri">10 / day</span>
+                    </div>
+                    <input type="range" class="sleek-slider slider-naukri" id="pf-lim-naukri" name="daily_naukri_limit" min="1" max="15" value="10">
+                    <div class="slider-scale"><span>1</span><span>8</span><span>15 max</span></div>
+                  </div>
+
+                  <div class="slider-card">
+                    <div class="slider-head">
+                      <label for="pf-min-match">Min Naukri Match % (High Match Only)</label>
+                      <span class="slider-badge badge-total" id="val-min-match">60%</span>
+                    </div>
+                    <input type="range" class="sleek-slider slider-total" id="pf-min-match" name="min_naukri_match_score" min="20" max="95" step="5" value="60">
+                    <div class="slider-scale"><span>20%</span><span>60% recommended</span><span>95%</span></div>
+                  </div>
+                </div>
+              </div>
+            </fieldset>
+
+            <div class="form-actions btn-row">
+              <button type="button" id="btn-login-all-portals" class="btn btn-secondary">Log In to Top Portals</button>
+              <button type="button" id="btn-export-cloud-session" class="btn btn-secondary">Export Cloud Session</button>
+              <button type="submit" class="btn btn-primary">Save Profile &amp; Limits</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB 5: ACTIVITY LOG -->
+      <section id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" class="panel" hidden>
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>Daily Activity Log</h2>
+              <p class="muted">Complete record of emails sent, Naukri/company applications, and LinkedIn messages.</p>
+            </div>
+          </div>
+          <div tabindex="0" role="region" aria-label="Activity History" class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Channel</th>
+                  <th>Action</th>
+                  <th>Status</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-logs"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: ADD BULK HR EMAILS -->
+  <dialog id="dlg-hr-emails" class="modal">
+    <form id="form-hr-emails" method="dialog">
+      <h3>Add HR / Recruiter Emails</h3>
+      <p class="muted">Paste one per line: <code>email@company.com | Company Name | Role | HR Name</code> (only email is required).</p>
+      <div class="field">
+        <label for="inp-hr-bulk">Recruiter List</label>
+        <textarea id="inp-hr-bulk" rows="6" required placeholder="hr@acme.in | Acme Tech | ASP.NET Core Developer | Priya&#10;talent@startup.io | StartupIO | .NET Backend Engineer"></textarea>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" data-close-dialog="dlg-hr-emails">Cancel</button>
+        <button type="submit" class="btn btn-primary">Generate Personalized Emails</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: PASTE MANUAL JOB / JD -->
+  <dialog id="dlg-manual-job" class="modal">
+    <form id="form-manual-job" method="dialog">
+      <h3>Add Job Link or Description</h3>
+      <p class="muted">Paste a Naukri/Company job URL or full job description—HR emails will be detected automatically.</p>
+      <div class="field">
+        <label for="inp-job-title">Job Title</label>
+        <input type="text" id="inp-job-title" required placeholder="e.g. ASP.NET Core Developer">
+      </div>
+      <div class="two-col">
+        <div class="field">
+          <label for="inp-job-company">Company</label>
+          <input type="text" id="inp-job-company" placeholder="e.g. FinTech Labs">
+        </div>
+        <div class="field">
+          <label for="inp-job-hr-email">HR Email (Optional)</label>
+          <input type="email" id="inp-job-hr-email" placeholder="Auto-detected if in JD">
+        </div>
+      </div>
+      <div class="field">
+        <label for="inp-job-url">Job / Career Page URL</label>
+        <input type="url" id="inp-job-url" placeholder="https://...">
+      </div>
+      <div class="field">
+        <label for="inp-job-desc">Job Description</label>
+        <textarea id="inp-job-desc" rows="5" placeholder="Paste JD text here..."></textarea>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" data-close-dialog="dlg-manual-job">Cancel</button>
+        <button type="submit" class="btn btn-primary">Match &amp; Queue Job</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: ADD LINKEDIN PERSON -->
+  <dialog id="dlg-linkedin-person" class="modal">
+    <form id="form-linkedin-person" method="dialog">
+      <h3>Add LinkedIn Contact</h3>
+      <div class="field">
+        <label for="inp-li-name">Person Name</label>
+        <input type="text" id="inp-li-name" required placeholder="e.g. Ananya Sharma">
+      </div>
+      <div class="field">
+        <label for="inp-li-url">LinkedIn Profile URL</label>
+        <input type="url" id="inp-li-url" required placeholder="https://www.linkedin.com/in/...">
+      </div>
+      <div class="two-col">
+        <div class="field">
+          <label for="inp-li-company">Company</label>
+          <input type="text" id="inp-li-company" placeholder="e.g. Razorpay">
+        </div>
+        <div class="field">
+          <label for="inp-li-headline">Headline / Role</label>
+          <input type="text" id="inp-li-headline" placeholder="e.g. Technical Recruiter">
+        </div>
+      </div>
+      <div class="field">
+        <label for="inp-li-relationship">Relationship</label>
+        <select id="inp-li-relationship">
+          <option value="connection">1st-Degree Connection</option>
+          <option value="follower">Follower</option>
+          <option value="new_prospect">New Prospect (Not Connected Yet)</option>
+        </select>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" data-close-dialog="dlg-linkedin-person">Cancel</button>
+        <button type="submit" class="btn btn-primary">Generate Personal Message</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: EDIT EMAIL / LINKEDIN MESSAGE -->
+  <dialog id="dlg-edit-message" class="modal">
+    <form id="form-edit-message" method="dialog">
+      <h3 id="edit-modal-title">Review &amp; Edit Message</h3>
+      <input type="hidden" id="edit-kind">
+      <input type="hidden" id="edit-id">
+      <div class="field" id="edit-subject-wrap">
+        <label for="edit-subject">Email Subject / Connection Note (max 295 chars for LinkedIn)</label>
+        <input type="text" id="edit-subject" required>
+      </div>
+      <div class="field">
+        <label for="edit-body">Full Message Body</label>
+        <textarea id="edit-body" rows="9" required></textarea>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" data-close-dialog="dlg-edit-message">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Changes</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-pin-lock" class="modal">
+    <form id="form-pin-lock" method="dialog">
+      <h3>Enter Dashboard PIN</h3>
+      <p class="muted">This online dashboard is PIN-protected for your privacy.</p>
+      <div class="field">
+        <label for="inp-access-pin">Access PIN</label>
+        <input type="password" id="inp-access-pin" inputmode="numeric" required autocomplete="current-password" placeholder="Enter your PIN">
+        <div id="pin-error" class="error-msg">Incorrect PIN. Please try again.</div>
+      </div>
+      <div class="modal-actions">
+        <button type="submit" class="btn btn-primary">Unlock Dashboard</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast-region" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

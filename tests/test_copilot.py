@@ -1,0 +1,352 @@
+"""Automated unit and API tests for Job Apply Copilot."""
+
+from __future__ import annotations
+
+import base64
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.request import ProxyHandler, Request, build_opener
+
+_OPENER = build_opener(ProxyHandler({}))
+
+
+def _open(req_or_url):
+    return _OPENER.open(req_or_url)
+
+from app.db import Database, now_local_str
+from app.gmail_engine import dispatch_single_email
+from app.personalizer import (
+    classify_linkedin_role,
+    compose_human_email,
+    compose_linkedin_outreach,
+    compute_job_match,
+    extract_hr_emails,
+)
+from app.server import AppState, run_server
+
+
+class FakeWorker:
+    def __init__(self) -> None:
+        self.submitted: list[str] = []
+
+    def get_status(self) -> dict:
+        return {
+            "state": "idle",
+            "current_task": "",
+            "message": "Ready",
+            "human_prompt": "",
+            "progress": {"done": 0, "total": 0},
+        }
+
+    def submit(self, name: str, fn) -> bool:
+        self.submitted.append(name)
+        return True
+
+    def resume_from_human(self) -> None:
+        return None
+
+    def request_stop(self) -> None:
+        return None
+
+
+class CopilotTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmp.name) / "test.db"
+        self.db = Database(self.db_path)
+        self.profile = self.db.update_profile(
+            {
+                "full_name": "Nishant Upadhyay",
+                "email": "nishant@example.com",
+                "target_role": "Full-Stack Developer",
+                "tech_stack": "React, Node.js, TypeScript, Python, SQL",
+                "experience_years": "2",
+                "daily_gmail_limit": 10,
+                "daily_naukri_limit": 10,
+                "daily_linkedin_limit": 10,
+            }
+        )
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_job_matching_and_email_extraction(self) -> None:
+        jd = (
+            "We need a Full-Stack Developer skilled in React, Node.js and Python. "
+            "Send CV to hr@acmetech.in or noreply@naukri.com."
+        )
+        score, matched, missing = compute_job_match(
+            self.profile, "Full-Stack Developer", "React, Node.js, Python", jd
+        )
+        self.assertGreaterEqual(score, 70)
+        self.assertIn("React", matched)
+        self.assertIn("TypeScript", missing)
+
+        emails = extract_hr_emails(jd)
+        self.assertEqual(emails, ["hr@acmetech.in"])
+
+    def test_linkedin_personalization_limits_and_roles(self) -> None:
+        self.assertEqual(classify_linkedin_role("Senior Technical Recruiter at Razorpay"), "recruiter")
+        self.assertEqual(classify_linkedin_role("Engineering Manager at Swiggy"), "hiring_manager")
+        self.assertEqual(classify_linkedin_role("Software Engineer II"), "engineer")
+
+        note, msg = compose_linkedin_outreach(
+            self.profile, "Ananya Sharma", "Technical Recruiter", "Razorpay"
+        )
+        self.assertLessEqual(len(note), 295)
+        self.assertIn("Ananya", note)
+        self.assertIn("Razorpay", msg)
+
+        conn_note, conn_msg = compose_linkedin_outreach(
+            self.profile,
+            "Vikram Patel",
+            "Senior .NET Lead at Infosys",
+            "Infosys",
+            is_existing_connection=True,
+        )
+        self.assertLessEqual(len(conn_note), 295)
+        self.assertIn("connected", conn_msg.lower())
+
+        # Limits must clamp LinkedIn and Gmail safely to max 10
+        clamped = self.db.update_profile({"daily_linkedin_limit": 25, "daily_gmail_limit": 30})
+        self.assertEqual(clamped["daily_linkedin_limit"], 10)
+        self.assertEqual(clamped["daily_gmail_limit"], 10)
+
+        subj, body = compose_human_email(
+            self.profile, "Priya", "Acme Tech", "Full-Stack Developer", ["React", "Node.js"]
+        )
+        self.assertIn("Acme Tech", subj)
+        self.assertIn("Priya", body)
+        self.assertIn("Nishant Upadhyay", body)
+
+    def test_gmail_requires_resume_pdf_and_naukri_filters_high_match(self) -> None:
+        from app.naukri_engine import run_naukri_daily_batch
+
+        eid = self.db.add_email_item(
+            {
+                "recipient_email": "hr@testcorp.in",
+                "company": "TestCorp",
+                "role_title": "ASP.NET Core Developer",
+                "subject": "Application",
+                "body": "Body",
+                "status": "approved",
+            }
+        )
+        res = dispatch_single_email(self.db, eid)
+        self.assertFalse(res["ok"])
+        self.assertIn("resume", res["error"].lower())
+
+        # Insert low-match job (20%) only -> batch should skip it
+        self.db.upsert_job(
+            {
+                "source": "naukri",
+                "title": "Sales Executive",
+                "company": "SalesCo",
+                "match_score": 20,
+                "job_url": "https://www.naukri.com/job-low-1",
+                "status": "discovered",
+            }
+        )
+        self.db.update_profile({"min_naukri_match_score": 60})
+        batch_res = run_naukri_daily_batch(None, FakeWorker(), self.db)
+        self.assertEqual(batch_res["applied"], 0)
+        self.assertIn("high-match", batch_res["message"].lower())
+
+    def test_daily_limit_enforcement_on_gmail(self) -> None:
+        # Fill 10 sent emails today
+        for idx in range(10):
+            eid = self.db.add_email_item(
+                {
+                    "recipient_email": f"hr{idx}@company{idx}.com",
+                    "company": f"Company {idx}",
+                    "role_title": "Developer",
+                    "subject": "Hello",
+                    "body": "Test",
+                    "status": "sent",
+                }
+            )
+            self.db.update_email(eid, {"sent_at": now_local_str()})
+
+        eid_11 = self.db.add_email_item(
+            {
+                "recipient_email": "hr11@company11.com",
+                "company": "Company 11",
+                "role_title": "Developer",
+                "subject": "Hello",
+                "body": "Test",
+                "status": "approved",
+            }
+        )
+        res = dispatch_single_email(self.db, eid_11)
+        self.assertFalse(res["ok"])
+        self.assertIn("limit", res["error"].lower())
+
+    def test_http_api_end_to_end(self) -> None:
+        state = AppState(db=self.db, worker=FakeWorker())
+        server = run_server(host="127.0.0.1", port=0, state=state)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            with _open(f"{base}/api/bootstrap") as resp:
+                boot = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(boot["profile"]["target_role"], "Full-Stack Developer")
+
+            # Upload resume
+            b64 = base64.b64encode(b"%PDF-1.4 sample").decode("ascii")
+            req = Request(
+                f"{base}/api/resume",
+                data=json.dumps({"filename": "nishant_cv.pdf", "content_base64": b64}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with _open(req) as resp:
+                res_up = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(res_up["profile"]["resume_name"], "nishant_cv.pdf")
+
+            # Add manual job with HR email inside JD -> auto creates email draft too
+            req2 = Request(
+                f"{base}/api/jobs/manual",
+                data=json.dumps(
+                    {
+                        "title": "React Node Developer",
+                        "company": "BlueWave",
+                        "description": "Hiring React and Node.js dev. Email careers@bluewave.io",
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with _open(req2) as resp:
+                job_res = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(job_res["ok"])
+            self.assertIsNotNone(job_res["email_id"])
+
+            # Send mocked email via Gmail CLI mock
+            with patch("app.gmail_engine._send_via_gmail_cli", return_value=(True, "gmail_cli", "Sent")):
+                req3 = Request(
+                    f"{base}/api/emails/{job_res['email_id']}/send",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with _open(req3) as resp:
+                    send_res = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(send_res["ok"])
+                self.assertEqual(send_res["status"], "sent")
+
+            # Add LinkedIn person
+            req4 = Request(
+                f"{base}/api/linkedin/add",
+                data=json.dumps(
+                    {
+                        "person_name": "Rohan Verma",
+                        "profile_url": "https://www.linkedin.com/in/rohan-verma-test",
+                        "company": "BlueWave",
+                        "headline": "Engineering Manager",
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with _open(req4) as resp:
+                li_res = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(li_res["ok"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_pin_lock_and_cloud_runner_cycle(self) -> None:
+        from urllib.error import HTTPError
+        from cloud_runner import run_daily_cloud_cycle
+
+        # 1. Verify PIN protection when COPILOT_ACCESS_PIN is configured
+        state = AppState(db=self.db, worker=FakeWorker(), access_pin="4829")
+        server = run_server(host="127.0.0.1", port=0, state=state)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            with self.assertRaises(HTTPError) as ctx:
+                _open(f"{base}/api/bootstrap")
+            self.assertEqual(ctx.exception.code, 401)
+
+            req_ok = Request(f"{base}/api/bootstrap", headers={"X-Copilot-Pin": "4829"})
+            with _open(req_ok) as resp:
+                self.assertEqual(resp.status, 200)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        # 2. Verify cloud runner sends queued application + daily summary email
+        resume_file = Path(self.tmp.name) / "resume.pdf"
+        resume_file.write_bytes(b"%PDF-1.4 mock")
+        self.db.update_profile(
+            {
+                "email": "nishant@example.com",
+                "gmail_app_password": "abcd efgh ijkl mnop",
+                "gmail_mode": "smtp",
+                "resume_path": str(resume_file),
+                "resume_name": "resume.pdf",
+            }
+        )
+        self.db.add_email_item(
+            {
+                "recipient_email": "hr@cloudtest.in",
+                "company": "CloudTest",
+                "role_title": "ASP.NET Core Developer",
+                "subject": "Application",
+                "body": "Hello",
+                "attachment_path": str(resume_file),
+                "status": "approved",
+            }
+        )
+        with patch("smtplib.SMTP_SSL") as mock_smtp:
+            res = run_daily_cloud_cycle(
+                db=self.db, skip_feeds=True, no_delay=True, send_summary=True
+            )
+        self.assertEqual(res["sent_count"], 1)
+        self.assertTrue(res["summary_sent"])
+        self.assertGreaterEqual(mock_smtp.return_value.__enter__.return_value.send_message.call_count, 2)
+
+    def test_multiplatform_urls_and_daily_portal_limits(self) -> None:
+        from app.config import PLATFORM_DAILY_LIMITS
+        from app.platforms_engine import PLATFORM_SPECS, build_platform_search_url
+
+        self.assertEqual(len(PLATFORM_DAILY_LIMITS), 15)
+        for key in PLATFORM_SPECS:
+            url = build_platform_search_url(key, self.profile)
+            self.assertTrue(url.startswith("https://"), f"Bad URL for {key}: {url}")
+
+        usage = self.db.get_daily_usage()
+        self.assertIn("portals", usage)
+        self.assertEqual(len(usage["portals"]), 15)
+        self.assertEqual(usage["portals"]["workindia"]["limit"], 8)
+        self.assertEqual(usage["portals"]["indeed"]["limit"], 8)
+        self.assertEqual(usage["portals"]["naukrigulf"]["limit"], 6)
+        self.assertEqual(usage["portals"]["hirist"]["limit"], 8)
+
+    def test_hr_phone_and_hiring_posts_extractor(self) -> None:
+        from app.linkedin_engine import build_linkedin_hiring_posts_url
+        from app.personalizer import extract_hr_phones
+
+        text = (
+            "Hiring .NET 8 Developer! Call Priya at +91 9876543210 or 08800112233, "
+            "or email talent@mycorp.in. Year 2026, Pin 201301."
+        )
+        phones = extract_hr_phones(text)
+        self.assertEqual(phones, ["+91 9876543210", "+91 8800112233"])
+        self.assertEqual(extract_hr_emails(text), ["talent@mycorp.in"])
+
+        li_url = build_linkedin_hiring_posts_url(self.profile)
+        self.assertIn("linkedin.com/search/results/content/", li_url)
+
+
+if __name__ == "__main__":
+    unittest.main()

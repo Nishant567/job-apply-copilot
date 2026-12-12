@@ -1,0 +1,248 @@
+"""Daily Gmail job application engine supporting Antigravity Gmail CLI and Gmail SMTP."""
+
+from __future__ import annotations
+
+import mimetypes
+import os
+import random
+import shutil
+import smtplib
+import subprocess
+import tempfile
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Any
+
+from .config import EMAIL_DELAY_RANGE
+from .db import Database, now_local_str
+
+
+def check_gmail_cli_available() -> bool:
+    """Return True if the Antigravity Gmail plugin CLI is available on PATH."""
+    return shutil.which("gmail") is not None
+
+
+def _send_via_gmail_cli(
+    recipient: str,
+    subject: str,
+    body: str,
+    attachment_path: str = "",
+    draft_only: bool = False,
+) -> tuple[bool, str, str]:
+    """Send or draft an email using the installed Antigravity `gmail` CLI."""
+    if not check_gmail_cli_available():
+        return False, "gmail_cli", "Gmail plugin CLI is not available in this shell."
+
+    temp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".txt", encoding="utf-8", delete=False
+        ) as tf:
+            tf.write(body)
+            temp_path = tf.name
+
+        # Windows cmd shim treats % specially in inline args
+        safe_subject = subject.replace("%", "%%").replace('"', "'")
+        if draft_only:
+            cmd = [
+                "gmail",
+                "mutate",
+                "create-draft",
+                "--to",
+                recipient,
+                "--subject",
+                safe_subject,
+                "--body-file",
+                temp_path,
+            ]
+            if attachment_path and Path(attachment_path).is_file():
+                cmd.extend(["--file", attachment_path])
+        elif attachment_path and Path(attachment_path).is_file():
+            cmd = [
+                "gmail",
+                "mutate",
+                "send-with-attachment",
+                "--to",
+                recipient,
+                "--subject",
+                safe_subject,
+                "--body-file",
+                temp_path,
+                "--file",
+                attachment_path,
+            ]
+        else:
+            cmd = [
+                "gmail",
+                "mutate",
+                "send",
+                "--to",
+                recipient,
+                "--subject",
+                safe_subject,
+                "--body-file",
+                temp_path,
+            ]
+
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+        if proc.returncode == 0:
+            method = "gmail_cli_draft" if draft_only else "gmail_cli"
+            return True, method, proc.stdout.strip() or "OK"
+        err = (proc.stderr or proc.stdout or "").strip()
+        return False, "gmail_cli", err
+    except Exception as exc:
+        return False, "gmail_cli", str(exc)
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
+
+def _send_via_smtp(
+    sender_email: str,
+    app_password: str,
+    recipient: str,
+    subject: str,
+    body: str,
+    attachment_path: str = "",
+) -> tuple[bool, str, str]:
+    """Send an email directly via Gmail SMTP SSL using a Gmail App Password."""
+    if not sender_email or not app_password:
+        return False, "smtp", "Sender Gmail or App Password is missing."
+
+    msg = EmailMessage()
+    msg["From"] = sender_email
+    msg["To"] = recipient
+    msg["Subject"] = subject
+    msg.set_content(body)
+
+    if attachment_path and Path(attachment_path).is_file():
+        file_path = Path(attachment_path)
+        ctype, _ = mimetypes.guess_type(str(file_path))
+        maintype, subtype = (ctype or "application/pdf").split("/", 1)
+        msg.add_attachment(
+            file_path.read_bytes(),
+            maintype=maintype,
+            subtype=subtype,
+            filename=file_path.name,
+        )
+
+    cleaned_password = app_password.replace(" ", "").strip()
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as smtp:
+            smtp.login(sender_email.strip(), cleaned_password)
+            smtp.send_message(msg)
+        return True, "smtp", "Sent via Gmail SMTP"
+    except Exception as exc:
+        return False, "smtp", str(exc)
+
+
+def build_gmail_compose_url(recipient: str, subject: str, body: str) -> str:
+    """Build a direct Gmail web compose fallback URL."""
+    from urllib.parse import quote
+
+    return (
+        "https://mail.google.com/mail/?view=cm&fs=1"
+        f"&to={quote(recipient)}"
+        f"&su={quote(subject)}"
+        f"&body={quote(body)}"
+    )
+
+
+def dispatch_single_email(
+    db: Database,
+    email_id: int,
+    draft_only: bool = False,
+) -> dict[str, Any]:
+    """Send or draft a single queued email respecting daily limits and profile settings."""
+    item = db.get_email(email_id)
+    if not item:
+        return {"ok": False, "error": "Email item not found"}
+
+    usage = db.get_daily_usage()
+    if usage["gmail"]["remaining"] <= 0:
+        return {
+            "ok": False,
+            "error": f"Daily Gmail limit reached ({usage['gmail']['limit']}/day).",
+        }
+
+    profile = db.get_profile()
+    mode = (profile.get("gmail_mode") or "auto").lower()
+    sender_email = (profile.get("email") or "").strip()
+    app_password = (profile.get("gmail_app_password") or "").strip()
+    attachment = (item.get("attachment_path") or profile.get("resume_path") or "").strip()
+
+    if not attachment or not Path(attachment).is_file():
+        err = "Resume PDF is required before sending Gmail applications. Please upload your Resume in Profile & Resume."
+        db.update_email(email_id, {"status": "failed", "error_msg": err})
+        return {"ok": False, "error": err}
+
+    ok = False
+    method = ""
+    detail = ""
+
+    if mode == "smtp" or (mode == "auto" and sender_email and app_password):
+        ok, method, detail = _send_via_smtp(
+            sender_email,
+            app_password,
+            item["recipient_email"],
+            item["subject"],
+            item["body"],
+            attachment,
+        )
+    if not ok and mode in ("auto", "cli"):
+        ok, method, detail = _send_via_gmail_cli(
+            item["recipient_email"],
+            item["subject"],
+            item["body"],
+            attachment,
+            draft_only=draft_only,
+        )
+        # Fallback to Gmail draft if unattended mode blocks immediate send
+        if not ok and not draft_only and "AGY_UNATTENDED" in detail:
+            ok, method, detail = _send_via_gmail_cli(
+                item["recipient_email"],
+                item["subject"],
+                item["body"],
+                attachment,
+                draft_only=True,
+            )
+
+    if ok:
+        new_status = "drafted" if "draft" in method else "sent"
+        db.update_email(
+            email_id,
+            {
+                "status": new_status,
+                "send_method": method,
+                "error_msg": "",
+                "sent_at": now_local_str(),
+                "attachment_path": attachment,
+            },
+        )
+        if item.get("job_id"):
+            db.update_job_status(int(item["job_id"]), "applied", f"Applied via {method}")
+        db.log_activity(
+            "gmail",
+            f"{'Drafted' if new_status == 'drafted' else 'Sent'} to {item['recipient_email']}",
+            "success",
+            detail,
+        )
+        return {"ok": True, "status": new_status, "method": method, "detail": detail}
+
+    db.update_email(email_id, {"status": "failed", "error_msg": detail})
+    db.log_activity("gmail", f"Failed {item['recipient_email']}", "error", detail)
+    return {
+        "ok": False,
+        "error": detail,
+        "compose_url": build_gmail_compose_url(
+            item["recipient_email"], item["subject"], item["body"]
+        ),
+    }
+
+
+def compute_human_email_delay() -> float:
+    """Return randomized delay in seconds between human-paced email sends."""
+    return random.uniform(*EMAIL_DELAY_RANGE)

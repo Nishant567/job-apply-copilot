@@ -1,0 +1,590 @@
+"""SQLite persistence layer for Job Apply Copilot."""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterator
+
+from .config import (
+    DB_PATH,
+    DEFAULT_GMAIL_DAILY_LIMIT,
+    DEFAULT_LINKEDIN_DAILY_LIMIT,
+    DEFAULT_MIN_NAUKRI_MATCH,
+    DEFAULT_NAUKRI_DAILY_LIMIT,
+    PLATFORM_DAILY_LIMITS,
+    ensure_directories,
+)
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS profile (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    full_name TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    target_role TEXT NOT NULL DEFAULT '',
+    tech_stack TEXT NOT NULL DEFAULT '',
+    experience_years TEXT NOT NULL DEFAULT '',
+    current_ctc TEXT NOT NULL DEFAULT '',
+    expected_ctc TEXT NOT NULL DEFAULT '',
+    notice_period TEXT NOT NULL DEFAULT 'Immediate / 30 days',
+    preferred_locations TEXT NOT NULL DEFAULT 'Bengaluru, Pune, Hyderabad, Delhi NCR, Remote',
+    work_mode TEXT NOT NULL DEFAULT 'Any (Remote / Hybrid / Onsite)',
+    target_companies TEXT NOT NULL DEFAULT '',
+    linkedin_url TEXT NOT NULL DEFAULT '',
+    github_url TEXT NOT NULL DEFAULT '',
+    portfolio_url TEXT NOT NULL DEFAULT '',
+    resume_path TEXT NOT NULL DEFAULT '',
+    resume_name TEXT NOT NULL DEFAULT '',
+    resume_summary TEXT NOT NULL DEFAULT '',
+    gmail_mode TEXT NOT NULL DEFAULT 'auto',
+    gmail_app_password TEXT NOT NULL DEFAULT '',
+    daily_gmail_limit INTEGER NOT NULL DEFAULT 10,
+    daily_naukri_limit INTEGER NOT NULL DEFAULT 10,
+    daily_linkedin_limit INTEGER NOT NULL DEFAULT 7,
+    min_naukri_match_score INTEGER NOT NULL DEFAULT 60,
+    linkedin_audience TEXT NOT NULL DEFAULT 'connections_and_followers',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    title TEXT NOT NULL,
+    company TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    experience_req TEXT NOT NULL DEFAULT '',
+    salary TEXT NOT NULL DEFAULT '',
+    skills_found TEXT NOT NULL DEFAULT '',
+    matched_skills TEXT NOT NULL DEFAULT '',
+    missing_skills TEXT NOT NULL DEFAULT '',
+    match_score INTEGER NOT NULL DEFAULT 0,
+    job_url TEXT NOT NULL DEFAULT '',
+    apply_type TEXT NOT NULL DEFAULT 'naukri_direct',
+    hr_email TEXT NOT NULL DEFAULT '',
+    hr_phone TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'discovered',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    applied_at TEXT DEFAULT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_url_unique
+ON jobs(job_url)
+WHERE job_url != '';
+
+CREATE TABLE IF NOT EXISTS email_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER DEFAULT NULL,
+    recipient_email TEXT NOT NULL,
+    recipient_name TEXT NOT NULL DEFAULT '',
+    hr_phone TEXT NOT NULL DEFAULT '',
+    company TEXT NOT NULL DEFAULT '',
+    role_title TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    attachment_path TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending_review',
+    send_method TEXT NOT NULL DEFAULT '',
+    error_msg TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    sent_at TEXT DEFAULT NULL,
+    FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS linkedin_contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_name TEXT NOT NULL,
+    headline TEXT NOT NULL DEFAULT '',
+    company TEXT NOT NULL DEFAULT '',
+    profile_url TEXT NOT NULL,
+    role_category TEXT NOT NULL DEFAULT 'recruiter',
+    relationship TEXT NOT NULL DEFAULT 'connection',
+    target_job_role TEXT NOT NULL DEFAULT '',
+    connection_note TEXT NOT NULL DEFAULT '',
+    message_text TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'discovered',
+    error_msg TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    sent_at TEXT DEFAULT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_linkedin_profile_unique
+ON linkedin_contacts(profile_url);
+
+CREATE TABLE IF NOT EXISTS activity_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel TEXT NOT NULL,
+    action TEXT NOT NULL,
+    status TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+"""
+
+
+def now_local_str() -> str:
+    """Return local timestamp formatted consistently with SQLite localtime."""
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+class Database:
+    """Thread-safe SQLite helper creating short-lived connections per operation."""
+
+    def __init__(self, db_path: Path | str = DB_PATH) -> None:
+        self.db_path = Path(db_path)
+        ensure_directories()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.init_schema()
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.db_path, timeout=15.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def init_schema(self) -> None:
+        with self.connect() as conn:
+            conn.executescript(SCHEMA_SQL)
+            # Safe schema migrations for existing DBs
+            prof_cols = {r["name"] for r in conn.execute("PRAGMA table_info(profile)").fetchall()}
+            if "min_naukri_match_score" not in prof_cols:
+                conn.execute("ALTER TABLE profile ADD COLUMN min_naukri_match_score INTEGER NOT NULL DEFAULT 60")
+            if "linkedin_audience" not in prof_cols:
+                conn.execute("ALTER TABLE profile ADD COLUMN linkedin_audience TEXT NOT NULL DEFAULT 'connections_and_followers'")
+
+            li_cols = {r["name"] for r in conn.execute("PRAGMA table_info(linkedin_contacts)").fetchall()}
+            if "relationship" not in li_cols:
+                conn.execute("ALTER TABLE linkedin_contacts ADD COLUMN relationship TEXT NOT NULL DEFAULT 'new_prospect'")
+
+            job_cols = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+            if "hr_phone" not in job_cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN hr_phone TEXT NOT NULL DEFAULT ''")
+
+            eq_cols = {r["name"] for r in conn.execute("PRAGMA table_info(email_queue)").fetchall()}
+            if "hr_phone" not in eq_cols:
+                conn.execute("ALTER TABLE email_queue ADD COLUMN hr_phone TEXT NOT NULL DEFAULT ''")
+
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO profile (
+                    id, daily_gmail_limit, daily_naukri_limit, daily_linkedin_limit,
+                    min_naukri_match_score, linkedin_audience
+                ) VALUES (1, ?, ?, ?, ?, ?)
+                """,
+                (
+                    DEFAULT_GMAIL_DAILY_LIMIT,
+                    DEFAULT_NAUKRI_DAILY_LIMIT,
+                    DEFAULT_LINKEDIN_DAILY_LIMIT,
+                    DEFAULT_MIN_NAUKRI_MATCH,
+                    "connections_and_followers",
+                ),
+            )
+
+    def get_profile(self) -> dict[str, Any]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM profile WHERE id = 1").fetchone()
+            return dict(row) if row else {}
+
+    def update_profile(self, payload: dict[str, Any]) -> dict[str, Any]:
+        allowed_fields = {
+            "full_name",
+            "email",
+            "phone",
+            "target_role",
+            "tech_stack",
+            "experience_years",
+            "current_ctc",
+            "expected_ctc",
+            "notice_period",
+            "preferred_locations",
+            "work_mode",
+            "target_companies",
+            "linkedin_url",
+            "github_url",
+            "portfolio_url",
+            "resume_path",
+            "resume_name",
+            "resume_summary",
+            "gmail_mode",
+            "gmail_app_password",
+            "daily_gmail_limit",
+            "daily_naukri_limit",
+            "daily_linkedin_limit",
+            "min_naukri_match_score",
+            "linkedin_audience",
+        }
+        updates = {k: v for k, v in payload.items() if k in allowed_fields}
+        if not updates:
+            return self.get_profile()
+
+        for limit_key, max_cap, default_val in (
+            ("daily_gmail_limit", 10, DEFAULT_GMAIL_DAILY_LIMIT),
+            ("daily_naukri_limit", 15, DEFAULT_NAUKRI_DAILY_LIMIT),
+            ("daily_linkedin_limit", 10, DEFAULT_LINKEDIN_DAILY_LIMIT),
+        ):
+            if limit_key in updates:
+                try:
+                    updates[limit_key] = max(1, min(max_cap, int(updates[limit_key])))
+                except (TypeError, ValueError):
+                    updates[limit_key] = default_val
+
+        if "min_naukri_match_score" in updates:
+            try:
+                updates["min_naukri_match_score"] = max(20, min(95, int(updates["min_naukri_match_score"])))
+            except (TypeError, ValueError):
+                updates["min_naukri_match_score"] = DEFAULT_MIN_NAUKRI_MATCH
+
+        updates["updated_at"] = now_local_str()
+        set_clause = ", ".join(f"{col} = ?" for col in updates)
+        values = list(updates.values())
+        with self.connect() as conn:
+            conn.execute(f"UPDATE profile SET {set_clause} WHERE id = 1", values)
+        return self.get_profile()
+
+    def get_daily_usage(self) -> dict[str, Any]:
+        profile = self.get_profile()
+        with self.connect() as conn:
+            gmail_sent = conn.execute(
+                """
+                SELECT COUNT(*) FROM email_queue
+                WHERE status IN ('sent', 'drafted')
+                  AND date(sent_at) = date('now', 'localtime')
+                """
+            ).fetchone()[0]
+            naukri_applied = conn.execute(
+                """
+                SELECT COUNT(*) FROM jobs
+                WHERE source IN ('naukri', 'company')
+                  AND status = 'applied'
+                  AND date(applied_at) = date('now', 'localtime')
+                """
+            ).fetchone()[0]
+            portal_counts: dict[str, int] = {}
+            for p_key in PLATFORM_DAILY_LIMITS:
+                portal_counts[p_key] = conn.execute(
+                    """
+                    SELECT COUNT(*) FROM jobs
+                    WHERE source = ?
+                      AND status = 'applied'
+                      AND date(applied_at) = date('now', 'localtime')
+                    """,
+                    (p_key,),
+                ).fetchone()[0]
+            linkedin_sent = conn.execute(
+                """
+                SELECT COUNT(*) FROM linkedin_contacts
+                WHERE status = 'sent'
+                  AND date(sent_at) = date('now', 'localtime')
+                """
+            ).fetchone()[0]
+
+            total_jobs = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+            total_applied = conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE status = 'applied'"
+            ).fetchone()[0]
+            total_emails_sent = conn.execute(
+                "SELECT COUNT(*) FROM email_queue WHERE status = 'sent'"
+            ).fetchone()[0]
+            total_linkedin_sent = conn.execute(
+                "SELECT COUNT(*) FROM linkedin_contacts WHERE status = 'sent'"
+            ).fetchone()[0]
+
+        gmail_limit = int(profile.get("daily_gmail_limit") or DEFAULT_GMAIL_DAILY_LIMIT)
+        naukri_limit = int(profile.get("daily_naukri_limit") or DEFAULT_NAUKRI_DAILY_LIMIT)
+        linkedin_limit = int(profile.get("daily_linkedin_limit") or DEFAULT_LINKEDIN_DAILY_LIMIT)
+
+        portals_usage: dict[str, dict[str, int]] = {}
+        for p_key, default_cap in PLATFORM_DAILY_LIMITS.items():
+            cap = naukri_limit if p_key == "naukri" else default_cap
+            used = portal_counts.get(p_key, 0)
+            portals_usage[p_key] = {
+                "used": used,
+                "limit": cap,
+                "remaining": max(0, cap - used),
+            }
+
+        return {
+            "gmail": {
+                "used": gmail_sent,
+                "limit": gmail_limit,
+                "remaining": max(0, gmail_limit - gmail_sent),
+            },
+            "naukri": {
+                "used": naukri_applied,
+                "limit": naukri_limit,
+                "remaining": max(0, naukri_limit - naukri_applied),
+            },
+            "portals": portals_usage,
+            "linkedin": {
+                "used": linkedin_sent,
+                "limit": linkedin_limit,
+                "remaining": max(0, linkedin_limit - linkedin_sent),
+            },
+            "totals": {
+                "jobs_discovered": total_jobs,
+                "jobs_applied": total_applied,
+                "emails_sent": total_emails_sent,
+                "linkedin_sent": total_linkedin_sent,
+            },
+        }
+
+    def upsert_job(self, job: dict[str, Any]) -> int:
+        with self.connect() as conn:
+            job_url = (job.get("job_url") or "").strip()
+            if job_url:
+                existing = conn.execute(
+                    "SELECT id FROM jobs WHERE job_url = ?", (job_url,)
+                ).fetchone()
+                if existing:
+                    job_id = existing["id"]
+                    conn.execute(
+                        """
+                        UPDATE jobs
+                        SET title = ?, company = ?, location = ?, experience_req = ?,
+                            salary = ?, skills_found = ?, matched_skills = ?,
+                            missing_skills = ?, match_score = ?, apply_type = ?,
+                            hr_email = CASE WHEN ? != '' THEN ? ELSE hr_email END,
+                            hr_phone = CASE WHEN ? != '' THEN ? ELSE hr_phone END,
+                            description = CASE WHEN ? != '' THEN ? ELSE description END
+                        WHERE id = ?
+                        """,
+                        (
+                            job.get("title", ""),
+                            job.get("company", ""),
+                            job.get("location", ""),
+                            job.get("experience_req", ""),
+                            job.get("salary", ""),
+                            job.get("skills_found", ""),
+                            job.get("matched_skills", ""),
+                            job.get("missing_skills", ""),
+                            int(job.get("match_score") or 0),
+                            job.get("apply_type", "naukri_direct"),
+                            job.get("hr_email", ""),
+                            job.get("hr_email", ""),
+                            job.get("hr_phone", ""),
+                            job.get("hr_phone", ""),
+                            job.get("description", ""),
+                            job.get("description", ""),
+                            job_id,
+                        ),
+                    )
+                    return int(job_id)
+
+            cur = conn.execute(
+                """
+                INSERT INTO jobs (
+                    source, title, company, location, experience_req, salary,
+                    skills_found, matched_skills, missing_skills, match_score,
+                    job_url, apply_type, hr_email, hr_phone, description, status, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    job.get("source", "manual"),
+                    job.get("title", "Untitled Role"),
+                    job.get("company", ""),
+                    job.get("location", ""),
+                    job.get("experience_req", ""),
+                    job.get("salary", ""),
+                    job.get("skills_found", ""),
+                    job.get("matched_skills", ""),
+                    job.get("missing_skills", ""),
+                    int(job.get("match_score") or 0),
+                    job_url,
+                    job.get("apply_type", "naukri_direct"),
+                    job.get("hr_email", ""),
+                    job.get("hr_phone", ""),
+                    job.get("description", ""),
+                    job.get("status", "discovered"),
+                    job.get("notes", ""),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_jobs(self, status: str = "", source: str = "", limit: int = 100) -> list[dict[str, Any]]:
+        query = "SELECT * FROM jobs WHERE 1=1"
+        params: list[Any] = []
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        if source:
+            query += " AND source = ?"
+            params.append(source)
+        query += " ORDER BY match_score DESC, id DESC LIMIT ?"
+        params.append(limit)
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute(query, params).fetchall()]
+
+    def get_job(self, job_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            return dict(row) if row else None
+
+    def update_job_status(self, job_id: int, status: str, notes: str = "") -> None:
+        applied_at = now_local_str() if status == "applied" else None
+        with self.connect() as conn:
+            if applied_at:
+                conn.execute(
+                    "UPDATE jobs SET status = ?, notes = ?, applied_at = ? WHERE id = ?",
+                    (status, notes, applied_at, job_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE jobs SET status = ?, notes = ? WHERE id = ?",
+                    (status, notes, job_id),
+                )
+
+    def add_email_item(self, item: dict[str, Any]) -> int:
+        recipient = (item.get("recipient_email") or "").strip().lower()
+        with self.connect() as conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM email_queue
+                WHERE lower(recipient_email) = ? AND status IN ('pending_review', 'approved', 'sent')
+                """,
+                (recipient,),
+            ).fetchone()
+            if existing:
+                return int(existing["id"])
+
+            cur = conn.execute(
+                """
+                INSERT INTO email_queue (
+                    job_id, recipient_email, recipient_name, hr_phone, company, role_title,
+                    subject, body, attachment_path, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item.get("job_id"),
+                    recipient,
+                    item.get("recipient_name", ""),
+                    item.get("hr_phone", ""),
+                    item.get("company", ""),
+                    item.get("role_title", ""),
+                    item.get("subject", ""),
+                    item.get("body", ""),
+                    item.get("attachment_path", ""),
+                    item.get("status", "pending_review"),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_emails(self, status: str = "", limit: int = 100) -> list[dict[str, Any]]:
+        query = "SELECT * FROM email_queue WHERE 1=1"
+        params: list[Any] = []
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute(query, params).fetchall()]
+
+    def get_email(self, email_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM email_queue WHERE id = ?", (email_id,)).fetchone()
+            return dict(row) if row else None
+
+    def update_email(self, email_id: int, fields: dict[str, Any]) -> None:
+        allowed = {"subject", "body", "recipient_email", "recipient_name", "company", "role_title", "status", "send_method", "error_msg", "sent_at", "attachment_path"}
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        if not updates:
+            return
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE email_queue SET {set_clause} WHERE id = ?",
+                list(updates.values()) + [email_id],
+            )
+
+    def delete_email(self, email_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM email_queue WHERE id = ?", (email_id,))
+
+    def upsert_linkedin_contact(self, contact: dict[str, Any]) -> int:
+        profile_url = (contact.get("profile_url") or "").strip().split("?")[0]
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM linkedin_contacts WHERE profile_url = ?",
+                (profile_url,),
+            ).fetchone()
+            if existing:
+                return int(existing["id"])
+            cur = conn.execute(
+                """
+                INSERT INTO linkedin_contacts (
+                    person_name, headline, company, profile_url, role_category,
+                    relationship, target_job_role, connection_note, message_text, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    contact.get("person_name", ""),
+                    contact.get("headline", ""),
+                    contact.get("company", ""),
+                    profile_url,
+                    contact.get("role_category", "recruiter"),
+                    contact.get("relationship", "connection"),
+                    contact.get("target_job_role", ""),
+                    contact.get("connection_note", ""),
+                    contact.get("message_text", ""),
+                    contact.get("status", "discovered"),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_linkedin_contacts(self, status: str = "", limit: int = 100) -> list[dict[str, Any]]:
+        query = "SELECT * FROM linkedin_contacts WHERE 1=1"
+        params: list[Any] = []
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute(query, params).fetchall()]
+
+    def get_linkedin_contact(self, contact_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM linkedin_contacts WHERE id = ?", (contact_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def update_linkedin_contact(self, contact_id: int, fields: dict[str, Any]) -> None:
+        allowed = {"connection_note", "message_text", "status", "error_msg", "sent_at", "role_category", "company"}
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        if not updates:
+            return
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE linkedin_contacts SET {set_clause} WHERE id = ?",
+                list(updates.values()) + [contact_id],
+            )
+
+    def log_activity(self, channel: str, action: str, status: str, details: str = "") -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO activity_logs (channel, action, status, details, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (channel, action, status, details, now_local_str()),
+            )
+
+    def list_logs(self, limit: int = 80) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            return [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM activity_logs ORDER BY id DESC LIMIT ?", (limit,)
+                ).fetchall()
+            ]

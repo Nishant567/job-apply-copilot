@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/browser_profile/
+data/cloud_session.json
+*.db-wal
+*.db-shm
+debug.log
+.env
