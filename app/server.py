@@ -263,6 +263,7 @@ def create_handler(state: AppState):
                     worker.set_progress(0, len(urls), f"Opening login tab(s): {labels}...")
                     try:
                         page.goto(urls[0], wait_until="domcontentloaded", timeout=35000)
+                        page.bring_to_front()
                     except Exception:
                         pass
                     for idx, u in enumerate(urls[1:], start=2):

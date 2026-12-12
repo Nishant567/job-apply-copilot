@@ -282,9 +282,14 @@ class BrowserWorker:
                     try:
                         extra_page = self._context.new_page()
                         extra_page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                        extra_page.bring_to_front()
                         opened_any = True
                     except Exception:
                         pass
+
+            if opened_any:
+                with self._lock:
+                    self.status["message"] = self.status.get("human_prompt", self.status["message"])
 
             # Auto-sync session cookies periodically & detect if user closed Chrome manually
             now_m = time.monotonic()
