@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: daily-job-apply-studio
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python run.py --host 0.0.0.0 --port $PORT --no-browser
+    envVars:
+      - key: COPILOT_ACCESS_PIN
+        sync: false
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false

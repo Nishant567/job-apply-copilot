@@ -3,18 +3,19 @@
   "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
   "postCreateCommand": "bash .devcontainer/setup.sh",
   "postStartCommand": "bash -lc 'nohup bash entrypoint.sh > /tmp/copilot-cloud.log 2>&1 &'",
-  "forwardPorts": [7860],
+  "forwardPorts": [7860, 8765, 6080],
   "portsAttributes": {
     "7860": {
-      "label": "Daily Job Apply Studio + Cloud Browser",
+      "label": "Daily Job Apply Studio (Main)",
       "onAutoForward": "openBrowser"
-    }
-  },
-  "customizations": {
-    "vscode": {
-      "settings": {
-        "terminal.integrated.defaultProfile.linux": "bash"
-      }
+    },
+    "8765": {
+      "label": "Dashboard Direct",
+      "onAutoForward": "silent"
+    },
+    "6080": {
+      "label": "Cloud Browser Screen (noVNC)",
+      "onAutoForward": "silent"
     }
   }
 }
