@@ -113,9 +113,12 @@ class CopilotTests(unittest.TestCase):
         s_short, _, _ = compute_job_match(long_profile, ".Net Developer", "", "HyTechPro Noida")
         self.assertGreaterEqual(s_short, 70)
 
-        # Unrelated QA Engineer title should not falsely pass 60% high-match filter
+        # Unrelated QA Engineer or Demo Engineer titles should not falsely pass 60% high-match filter
         s_qa, _, _ = compute_job_match(long_profile, "Lead QA Engineer (AI Voice)", "Azure DevOps, JavaScript, TypeScript", "")
         self.assertLess(s_qa, 60)
+        s_demo, _, _ = compute_job_match(long_profile, "Staff Demo Engineer", "JavaScript, TypeScript, CI/CD", "")
+        self.assertLess(s_demo, 60)
+        self.assertEqual(extract_hr_emails("Contact contact@dotnetfoundation.org or hr@dotnetcompany.in"), ["hr@dotnetcompany.in"])
 
     def test_linkedin_personalization_limits_and_roles(self) -> None:
         self.assertEqual(classify_linkedin_role("Senior Technical Recruiter at Razorpay"), "recruiter")
@@ -150,6 +153,30 @@ class CopilotTests(unittest.TestCase):
         self.assertIn("Acme Tech", subj)
         self.assertIn("Priya", body)
         self.assertIn("Nishant Upadhyay", body)
+        self.assertIn("Key technical competencies:", body)
+
+        # Ensure noisy scraped titles/portal labels and CI/CD slashes render naturally
+        dotnet_profile = {
+            **self.profile,
+            "target_role": "ASP.NET Core Developer / .NET Software Engineer",
+            "tech_stack": "C#, ASP.NET Core 8, SQL Server 2022, Azure DevOps, CI/CD, EF Core 8",
+            "experience_years": "3",
+            "resume_summary": "ASP.NET Core & .NET Developer with 3+ years of experience building scalable APIs.",
+        }
+        subj_clean, body_clean = compose_human_email(
+            dotnet_profile,
+            "",
+            "Hirist.tech",
+            ".NET Platform · GitHub",
+            ["C#", "CI/CD"],
+            job_context="your recent hiring post on Hirist.tech",
+        )
+        self.assertNotIn("GitHub", subj_clean)
+        self.assertNotIn("Hirist.tech", subj_clean)
+        self.assertNotIn("Dear Hirist.tech", body_clean)
+        self.assertNotIn("CI, CD", body_clean)
+        self.assertIn("CI/CD", body_clean)
+        self.assertNotIn("3 years of hands-on experience", body_clean)
 
     def test_gmail_requires_resume_pdf_and_naukri_filters_high_match(self) -> None:
         from app.naukri_engine import run_naukri_daily_batch

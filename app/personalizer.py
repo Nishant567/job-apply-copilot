@@ -35,6 +35,14 @@ IGNORED_EMAIL_DOMAINS = {
     "w3.org",
     "schema.org",
     "gmail.com.invalid",
+    "dotnetfoundation.org",
+    "github.com",
+    "githubusercontent.com",
+    "apache.org",
+    "linuxfoundation.org",
+    "python.org",
+    "npmjs.com",
+    "nuget.org",
 }
 
 IGNORED_EMAIL_EXTENSIONS = (
@@ -71,10 +79,10 @@ IGNORED_EMAIL_PREFIXES = (
 
 
 def parse_skills(raw: str) -> list[str]:
-    """Split comma/newline/pipe separated skills into a clean unique list."""
+    """Split comma/newline/pipe separated skills into a clean unique list while keeping slashes like CI/CD intact."""
     if not raw:
         return []
-    parts = re.split(r"[,;\n|/]+", raw)
+    parts = re.split(r"[,;\n|]+|\s+/\s+", raw)
     seen: set[str] = set()
     result: list[str] = []
     for part in parts:
@@ -121,7 +129,26 @@ def compute_job_match(
     has_dotnet_in_title = any(k in title_low for k in (".net", "asp.net", "dotnet", "c#"))
     unrelated_title = any(
         bad in title_low
-        for bad in ("qa ", "quality assurance", "tester", "data engineer", "salesforce", "sap ", "ios ", "android ", "php ", "wordpress", "hr ", "sales ")
+        for bad in (
+            "qa ",
+            "quality assurance",
+            "tester",
+            "data engineer",
+            "salesforce",
+            "sap ",
+            "ios ",
+            "android ",
+            "php ",
+            "wordpress",
+            "hr ",
+            "sales ",
+            "python",
+            "java ",
+            "ruby",
+            "golang",
+            "demo engineer",
+            "solutions engineer",
+        )
     )
 
     role_tokens = [
@@ -217,6 +244,88 @@ def classify_linkedin_role(headline: str) -> str:
     return "engineer"
 
 
+_PORTAL_PLACEHOLDER_COMPANIES = {
+    "hirist",
+    "hirist.tech",
+    "nexthire",
+    "apna",
+    "apna jobs",
+    "glassdoor",
+    "glassdoor india",
+    "linkedin",
+    "linkedin post",
+    "instagram",
+    "instagram post / reel",
+    "naukri",
+    "naukri.com",
+    "indeed",
+    "indeed india",
+    "shine",
+    "shine.com",
+    "foundit",
+    "workindia",
+    "cutshort",
+    "instahyre",
+    "your team",
+    "hiring team",
+}
+
+_NOISY_TITLE_RE = re.compile(r"\s*(?:·\s*GitHub|\|\s*LinkedIn|•\s*Instagram.*|-\s*Hirist(?:\.tech)?|\|\s*Naukri.*)\s*$", re.IGNORECASE)
+
+
+def _clean_company_label(company: str) -> str:
+    """Return a clean employer name, or empty string if only a job-board placeholder."""
+    clean = re.sub(r"\s+", " ", (company or "").strip().strip("-|:,"))
+    if not clean or clean.lower() in _PORTAL_PLACEHOLDER_COMPANIES:
+        return ""
+    return clean
+
+
+def _clean_role_title(role_title: str, fallback_role: str) -> str:
+    """Clean noisy scraped page titles into a realistic job role title."""
+    cleaned = _NOISY_TITLE_RE.sub("", (role_title or "").strip())
+    cleaned = re.sub(r"\s*\((?:NextHire|Hirist\.tech|Apna Jobs|Glassdoor India|LinkedIn Post|Instagram Post / Reel)\)\s*$", "", cleaned, flags=re.IGNORECASE).strip()
+    low = cleaned.lower()
+    is_noisy = (
+        not cleaned
+        or len(cleaned) > 65
+        or any(bad in low for bad in ("github", "login", "sign in", "403 error", "page isn't working", "platform ·", "bing", "duckduckgo"))
+    )
+    if is_noisy:
+        return fallback_role
+    return cleaned
+
+
+def _format_competency_bullets(skills: list[str]) -> list[str]:
+    """Group technical skills into crisp, human-readable bullets like Nishant's Sent emails."""
+    clean_skills = [s.strip() for s in skills if s.strip()]
+    if not clean_skills:
+        return []
+    if len(clean_skills) <= 5:
+        return [f"  - Core Stack: {', '.join(clean_skills)}"]
+
+    lang_fw, arch_db, cloud_ui = [], [], []
+    for s in clean_skills:
+        sl = s.lower()
+        if any(k in sl for k in ("c#", ".net", "asp.net", "ef core", "entity framework", "dapper", "linq", "mvc", "winforms", "devexpress", "react", "node", "python", "java")):
+            lang_fw.append(s)
+        elif any(k in sl for k in ("api", "microservice", "sql", "postgres", "mysql", "mongo", "redis", "architecture")):
+            arch_db.append(s)
+        else:
+            cloud_ui.append(s)
+
+    bullets: list[str] = []
+    if lang_fw:
+        bullets.append(f"  - Languages & Frameworks: {', '.join(lang_fw[:6])}")
+    if arch_db:
+        bullets.append(f"  - Architecture & Databases: {', '.join(arch_db[:5])}")
+    if cloud_ui:
+        bullets.append(f"  - Cloud, DevOps & Frontend: {', '.join(cloud_ui[:6])}")
+    if not bullets:
+        bullets.append(f"  - Core Stack: {', '.join(clean_skills[:8])}")
+    return bullets
+
+
 def compose_human_email(
     profile: dict[str, Any],
     recipient_name: str,
@@ -225,76 +334,111 @@ def compose_human_email(
     matched_skills: list[str] | None = None,
     job_context: str = "",
 ) -> tuple[str, str]:
-    """Generate a natural, human-sounding job application email (subject, body)."""
+    """Generate a natural, human-written job application email matching the user's Sent box style."""
     full_name = (profile.get("full_name") or "Candidate").strip()
-    role = (role_title or profile.get("target_role") or "Software Developer").strip()
+    raw_target = (profile.get("target_role") or "Software Developer").strip()
+    primary_role = re.split(r"\s*/\s*", raw_target)[0].strip() or "Software Developer"
     exp = (profile.get("experience_years") or "").strip()
-    stack_list = matched_skills or parse_skills(profile.get("tech_stack", ""))[:5]
-    stack_text = ", ".join(stack_list[:5]) if stack_list else "modern full-stack development"
     notice = (profile.get("notice_period") or "").strip()
     summary = (profile.get("resume_summary") or "").strip()
+    sender_email = (profile.get("email") or "").strip()
     phone = (profile.get("phone") or "").strip()
     linkedin = (profile.get("linkedin_url") or "").strip()
     github = (profile.get("github_url") or "").strip()
     portfolio = (profile.get("portfolio_url") or "").strip()
 
+    all_profile_skills = parse_skills(profile.get("tech_stack", ""))
+    prioritized_skills = list(dict.fromkeys((matched_skills or []) + all_profile_skills))
+    if not prioritized_skills:
+        prioritized_skills = ["modern software development"]
+
+    company_clean = _clean_company_label(company)
+    target_opening = _clean_role_title(role_title, primary_role)
+
     first_name = recipient_name.strip().split()[0] if recipient_name.strip() else ""
-    company_clean = company.strip() or "your team"
+    if first_name and first_name.lower() not in ("team", "hr", "hiring", "recruiter", "sir", "madam"):
+        greeting = random.choice([f"Dear {first_name},", f"Hi {first_name},"])
+    elif company_clean:
+        greeting = random.choice([f"Dear {company_clean} Team,", f"Dear Hiring Team at {company_clean},"])
+    else:
+        greeting = random.choice(["Dear Hiring Team,", "Dear Sir/Ma'am,"])
 
-    greetings = [
-        f"Hi {first_name}," if first_name else f"Hello {company_clean} Hiring Team,",
-        f"Hi {first_name}," if first_name else "Hi there,",
-        f"Dear {first_name}," if first_name else f"Hello Hiring Team at {company_clean},",
-    ]
-    greeting = random.choice(greetings)
-
-    exp_phrase = f" with {exp} years of hands-on experience" if exp else ""
-    subjects = [
-        f"Application for {role} at {company_clean} — {full_name}",
-        f"{role} Opportunity at {company_clean} | {full_name}",
-        f"{role} at {company_clean} — {full_name} ({stack_list[0] if stack_list else 'Tech'})",
-    ]
+    if company_clean:
+        subjects = [
+            f"Application for {target_opening} Role at {company_clean} — {full_name}",
+            f"{target_opening} Application – {company_clean} | {full_name}",
+        ]
+    else:
+        subjects = [
+            f"Application for {target_opening} Role — {full_name}",
+            f"{target_opening} Application | {full_name}",
+        ]
     subject = random.choice(subjects)
 
-    openers = [
-        f"I hope you're having a good week. I noticed {company_clean} is looking for a {role}, and I wanted to reach out directly.",
-        f"I came across the {role} opening at {company_clean} and felt my background aligns closely with what your team is building.",
-        f"Hope this note finds you well. I am actively exploring {role} opportunities and would love to be considered at {company_clean}.",
-    ]
-    opener = random.choice(openers)
+    ctx_clean = re.sub(r"^(?:Specifically,?\s*|I came across\s*)", "", (job_context or "").strip(), flags=re.IGNORECASE).strip()
+    if company_clean and ctx_clean:
+        opener = f"I am writing to express my strong interest in the {target_opening} opportunity at {company_clean} after coming across {ctx_clean.rstrip('.')}."
+    elif company_clean:
+        openers = [
+            f"I am writing to express my strong interest in joining the engineering team at {company_clean} for the {target_opening} role.",
+            f"I noticed the {target_opening} opening at {company_clean} and wanted to reach out directly with my profile and resume.",
+        ]
+        opener = random.choice(openers)
+    elif ctx_clean:
+        opener = f"I am writing to express my interest in {target_opening} opportunities after coming across {ctx_clean.rstrip('.')}."
+    else:
+        opener = f"I am writing to explore {target_opening} opportunities with your engineering team and share my resume for consideration."
 
-    body_lines = [greeting, "", opener, ""]
+    exp_clean = exp.rstrip("+").strip()
+    exp_phrase = f" with {exp_clean}+ years of hands-on experience" if exp_clean else ""
+    has_exp_in_summary = bool(summary and re.search(r"\b\d+\+?\s*years?\b", summary, re.IGNORECASE))
 
-    core_pitch = f"I work as a {role}{exp_phrase}, focusing primarily on {stack_text}."
-    if summary:
-        core_pitch += f" {summary}"
-    body_lines.append(core_pitch)
+    def _article(phrase: str) -> str:
+        first_ch = (phrase or "").lstrip()[:1].lower()
+        return "an" if first_ch in ("a", "e", "i", "o") else "a"
 
-    if job_context.strip():
-        body_lines.extend(["", f"Specifically, {job_context.strip()}"])
+    if summary and has_exp_in_summary:
+        # Avoid repeating years of experience when the user's highlight already states it
+        pitch = (
+            f"I work as {_article(summary)} {summary}"
+            if summary.lower().startswith(("asp.net", ".net", "software", "full", "backend", "senior"))
+            else f"As {_article(raw_target)} {raw_target}, {summary}"
+        )
+    elif summary:
+        pitch = f"As {_article(raw_target)} {raw_target}{exp_phrase}, I specialize in building scalable, high-performance systems with clean architecture. {summary}"
+    else:
+        pitch = f"As {_article(raw_target)} {raw_target}{exp_phrase}, I specialize in building scalable, high-performance applications with clean architecture and reliable database design."
 
-    availability_parts = []
-    if notice:
-        availability_parts.append(f"Notice period: {notice}")
+    body_lines = [greeting, "", opener, "", pitch]
+
+    bullets = _format_competency_bullets(prioritized_skills)
+    if bullets:
+        body_lines.extend(["", "Key technical competencies:", ""])
+        body_lines.extend(bullets)
+
+    body_lines.extend([
+        "",
+        "I have attached my resume for your review and would welcome the opportunity to discuss how my background aligns with your team's goals. Please feel free to reach out via email or phone:",
+    ])
+
+    contact_lines = []
+    if sender_email:
+        contact_lines.append(f"  - Email: {sender_email}")
     if phone:
-        availability_parts.append(f"Phone: {phone}")
+        contact_lines.append(f"  - Phone: {phone}")
+    if notice:
+        contact_lines.append(f"  - Notice Period: {notice}")
+    if linkedin:
+        contact_lines.append(f"  - LinkedIn: {linkedin}")
+    if github:
+        contact_lines.append(f"  - GitHub: {github}")
+    if portfolio:
+        contact_lines.append(f"  - Portfolio: {portfolio}")
+    if contact_lines:
+        body_lines.append("")
+        body_lines.extend(contact_lines)
 
-    body_lines.extend(["", "I have attached my resume for your review. Would you be open to a quick chat if there is a fit?"])
-
-    if availability_parts:
-        body_lines.extend(["", " | ".join(availability_parts)])
-
-    links = [lbl for lbl in (
-        f"LinkedIn: {linkedin}" if linkedin else "",
-        f"GitHub: {github}" if github else "",
-        f"Portfolio: {portfolio}" if portfolio else "",
-    ) if lbl]
-    if links:
-        body_lines.append(" | ".join(links))
-
-    closings = ["Best regards,", "Warm regards,", "Thanks & regards,"]
-    body_lines.extend(["", random.choice(closings), full_name])
-
+    body_lines.extend(["", "Thank you for your time and consideration.", "", "Best regards,", full_name])
     return subject, "\n".join(body_lines)
 
 

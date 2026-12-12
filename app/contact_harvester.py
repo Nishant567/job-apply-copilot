@@ -112,9 +112,16 @@ def build_google_search_url(query: str, recent_month: bool = True) -> str:
     return url
 
 
-def _is_relevant_tech_post(profile: dict[str, Any], text: str, title: str = "") -> bool:
-    """Filter out unrelated spam posts while keeping software/developer/HR posts."""
+def _is_relevant_tech_post(profile: dict[str, Any], text: str, title: str = "", url: str = "") -> bool:
+    """Filter out unrelated spam or non-hiring docs/repo pages while keeping genuine tech job posts."""
     combined = f"{title} {text}".lower()
+    url_low = (url or "").lower()
+    hiring_signals = ("hiring", "vacancy", "opening", "career", "recruit", "apply", "send resume", "share resume", "send cv", "share cv", "job", "walk-in")
+    # GitHub/foundation docs often carry generic contact emails without actually hiring
+    if any(host in url_low for host in ("github.com/", "dotnetfoundation.org", "learn.microsoft.com")):
+        if not any(sig in combined for sig in hiring_signals):
+            return False
+
     if any(
         kw in combined
         for kw in (".net", "dotnet", "asp.net", "c#", "software developer", "software engineer", "backend", "full stack", "fullstack", "web api", "sql server", "developer")
@@ -314,18 +321,25 @@ def _persist_harvested_lead(
     """Store discovered job/post and queue genuine HR emails without duplicating recipients."""
     if not emails and not phones:
         return False, [], []
-    if not _is_relevant_tech_post(profile, text, title):
+    if not _is_relevant_tech_post(profile, text, title, url=url):
         return False, [], []
 
     clean_title = title.strip() or (profile.get("target_role") or "ASP.NET Core Developer").split("/")[0].strip()
     src_label = SOURCE_LABELS.get(source, source.title())
     score, matched, missing = compute_job_match(profile, clean_title, "", text[:2500])
 
+    resolved_company = (company or "").strip()
+    if not resolved_company and emails:
+        dom = emails[0].split("@", 1)[1].lower()
+        root_name = dom.split(".")[0]
+        if dom not in ("gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "proton.me", "icloud.com") and len(root_name) >= 3:
+            resolved_company = root_name.replace("-", " ").title()
+
     job_id = db.upsert_job(
         {
             "source": source,
             "title": f"{clean_title[:110]} ({src_label})" if src_label.lower() not in clean_title.lower() else clean_title[:130],
-            "company": company or src_label,
+            "company": resolved_company or src_label,
             "matched_skills": ", ".join(matched),
             "missing_skills": ", ".join(missing),
             "match_score": score,
@@ -344,10 +358,10 @@ def _persist_harvested_lead(
         subj, body = compose_human_email(
             profile,
             recipient_name="",
-            company=company or src_label,
+            company=resolved_company,
             role_title=clean_title,
             matched_skills=matched,
-            job_context=f"I came across your hiring post on {src_label} and wanted to send my resume directly.",
+            job_context=f"your recent hiring post on {src_label}",
         )
         db.add_email_item(
             {
