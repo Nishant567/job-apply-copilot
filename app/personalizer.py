@@ -75,13 +75,20 @@ def compute_job_match(
         else:
             missing.append(skill)
 
-    skill_score = (len(matched) / len(user_skills) * 70.0) if user_skills else 40.0
+    # Reward matching core skills without penalizing users who list 15-25 skills
+    target_match_denominator = min(len(user_skills), 5) if user_skills else 1
+    skill_score = min(70.0, (len(matched) / target_match_denominator) * 70.0) if user_skills else 40.0
 
-    role_tokens = [tok for tok in re.split(r"[\s,/+-]+", target_role) if len(tok) > 2]
+    role_tokens = [
+        tok for tok in re.split(r"[\s,/+-]+", target_role)
+        if len(tok) > 1 and tok not in ("developer", "engineer", "software")
+    ]
     title_low = (title or "").lower()
     if role_tokens:
         role_hits = sum(1 for tok in role_tokens if tok in title_low or tok in haystack)
-        role_score = (role_hits / len(role_tokens)) * 30.0
+        role_score = min(30.0, (role_hits / len(role_tokens)) * 30.0)
+    elif any(k in title_low for k in ("developer", "engineer", "software", "backend", "full")):
+        role_score = 20.0
     else:
         role_score = 15.0
 

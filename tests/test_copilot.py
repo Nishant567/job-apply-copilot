@@ -95,6 +95,20 @@ class CopilotTests(unittest.TestCase):
         emails = extract_hr_emails(jd)
         self.assertEqual(emails, ["hr@acmetech.in"])
 
+        # Long 20-skill profile should still score core .NET match >= 70%
+        long_profile = {
+            "target_role": "ASP.NET Core Developer / .NET Software Engineer",
+            "tech_stack": "C#, ASP.NET Core 8, .NET 8, Web API, EF Core 8, Dapper, LINQ, SQL Server 2022, REST APIs, Microservices, Redis, Azure App Services, Azure DevOps, CI/CD, JavaScript, TypeScript, HTML5, CSS3, Bootstrap 5, jQuery, WinForms, DevExpress",
+        }
+        s2, m2, _ = compute_job_match(
+            long_profile,
+            "Senior .NET Core Developer",
+            "C#, .NET 8, ASP.NET Core 8, SQL Server 2022, REST APIs",
+            "Looking for ASP.NET Core 8 and C# developer with SQL Server 2022.",
+        )
+        self.assertGreaterEqual(s2, 70)
+        self.assertGreaterEqual(len(m2), 4)
+
     def test_linkedin_personalization_limits_and_roles(self) -> None:
         self.assertEqual(classify_linkedin_role("Senior Technical Recruiter at Razorpay"), "recruiter")
         self.assertEqual(classify_linkedin_role("Engineering Manager at Swiggy"), "hiring_manager")

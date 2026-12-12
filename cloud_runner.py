@@ -1,12 +1,12 @@
 """24/7 Cloud Daily Job Runner (works even when your laptop is OFF).
 
 Designed for GitHub Actions cron, Render cron, or any always-on cloud container:
-1. Pulls fresh matching jobs from free public job feeds (Remotive / Arbeitnow / RemoteOK).
+1. Pulls fresh matching jobs from free public feeds (Remotive, Arbeitnow, RemoteOK, Himalayas, Jobicy).
 2. If CLOUD_SESSION_B64 is provided, opens headless Chromium with your saved session to scan
    Naukri, Indeed, WorkIndia, Hirist, Shine, Foundit, NaukriGulf & LinkedIn Hiring Posts +
    Connections/Followers (safely skipping any portal that asks for OTP/CAPTCHA, never hanging).
 3. Sends up to 10 personalized Gmail applications/day with Resume PDF attached (SMTP App Password).
-4. Sends a daily morning summary email directly to your Gmail inbox.
+4. Sends a complete 3-section Daily Summary Email (Gmail + Job Sites + LinkedIn) to your inbox.
 """
 
 from __future__ import annotations
@@ -18,14 +18,16 @@ import os
 import smtplib
 import time
 from email.message import EmailMessage
-from pathlib import Path
 from typing import Any
 from urllib.request import Request, urlopen
 
 from app.config import DATA_DIR, RESUMES_DIR, ensure_directories
 from app.db import Database
 from app.gmail_engine import compute_human_email_delay, dispatch_single_email
+from app.linkedin_engine import build_linkedin_hiring_posts_url, build_linkedin_people_url
+from app.naukri_engine import build_naukri_search_url
 from app.personalizer import compose_human_email, compute_job_match, extract_hr_emails
+from app.platforms_engine import build_platform_search_url
 
 
 class CloudWorkerAdapter:
@@ -85,17 +87,21 @@ def _hydrate_profile_from_env(db: Database) -> dict[str, Any]:
     return db.get_profile()
 
 
-def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> list[dict[str, Any]]:
+def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Fetch jobs from free public feeds (no login/CAPTCHA) and score them."""
     min_score = int(profile.get("min_naukri_match_score") or 60)
     feeds = [
-        ("https://remotive.com/api/remote-jobs?category=software-dev&limit=50", "remotive"),
+        ("https://remotive.com/api/remote-jobs?category=software-dev&limit=60", "remotive"),
         ("https://www.arbeitnow.com/api/job-board-api", "arbeitnow"),
         ("https://remoteok.com/api", "remoteok"),
+        ("https://himalayas.app/jobs/api?limit=50", "himalayas"),
+        ("https://jobicy.com/api/v2/remote-jobs?count=40&industry=dev", "jobicy"),
     ]
     high_matches: list[dict[str, Any]] = []
+    feed_counts: dict[str, int] = {}
 
     for url, source_name in feeds:
+        feed_counts[source_name] = 0
         try:
             req = Request(url, headers={"User-Agent": "DailyJobApplyStudio/1.0"})
             with urlopen(req, timeout=20) as resp:
@@ -104,16 +110,17 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> list[di
             continue
 
         if isinstance(data, list):
-            raw_jobs = [x for x in data if isinstance(x, dict) and x.get("position")]
+            raw_jobs = [x for x in data if isinstance(x, dict) and (x.get("position") or x.get("title"))]
         else:
             raw_jobs = data.get("jobs") or data.get("data") or []
+
         for item in raw_jobs[:60]:
-            title = (item.get("title") or item.get("position") or "").strip()
-            company = (item.get("company_name") or item.get("company") or "").strip()
-            job_url = (item.get("url") or "").strip()
-            location = (item.get("candidate_required_location") or item.get("location") or "Remote").strip()
-            desc = (item.get("description") or "").strip()
-            tags = item.get("tags") or []
+            title = (item.get("title") or item.get("position") or item.get("jobTitle") or "").strip()
+            company = (item.get("company_name") or item.get("company") or item.get("companyName") or "").strip()
+            job_url = (item.get("url") or item.get("applicationLink") or "").strip()
+            location = (item.get("candidate_required_location") or item.get("location") or item.get("jobGeo") or "Remote").strip()
+            desc = (item.get("description") or item.get("jobDescription") or item.get("jobExcerpt") or "").strip()
+            tags = item.get("tags") or item.get("categories") or []
             skills_str = ", ".join(str(t) for t in tags if t)
 
             if not title or not job_url:
@@ -162,10 +169,20 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> list[di
                         "status": "approved",
                     }
                 )
-            high_matches.append({"title": title, "company": company, "score": score, "url": job_url, "hr_email": hr_email})
+            feed_counts[source_name] += 1
+            high_matches.append(
+                {
+                    "source": source_name,
+                    "title": title,
+                    "company": company,
+                    "score": score,
+                    "url": job_url,
+                    "hr_email": hr_email,
+                }
+            )
 
     high_matches.sort(key=lambda j: j["score"], reverse=True)
-    return high_matches
+    return high_matches, feed_counts
 
 
 def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
@@ -177,8 +194,12 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
     try:
         from playwright.sync_api import sync_playwright
         from playwright_stealth import Stealth
-        from app.linkedin_engine import run_linkedin_daily_batch, search_linkedin_hiring_posts, search_linkedin_people
-        from app.platforms_engine import search_all_platforms
+        from app.linkedin_engine import (
+            run_linkedin_daily_batch,
+            search_linkedin_hiring_posts,
+            search_linkedin_people,
+        )
+        from app.platforms_engine import run_multiplatform_daily_batch, search_all_platforms
     except Exception as exc:
         return {"ran": False, "reason": f"Playwright unavailable: {exc}"}
 
@@ -187,6 +208,8 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
 
     adapter = CloudWorkerAdapter()
     portal_summary: dict[str, Any] = {}
+    portal_applied: dict[str, Any] = {}
+    linkedin_posts: dict[str, Any] = {}
     linkedin_sent = 0
 
     try:
@@ -206,7 +229,13 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
                 platforms=["naukri", "indeed", "workindia", "hirist", "shine", "foundit", "naukrigulf"],
                 max_per_platform=8,
             )
-            search_linkedin_hiring_posts(page, adapter, db, max_posts=10)  # type: ignore[arg-type]
+            portal_applied = run_multiplatform_daily_batch(
+                page,
+                adapter,  # type: ignore[arg-type]
+                db,
+                platforms=["naukri", "indeed", "workindia", "hirist", "shine", "foundit", "naukrigulf"],
+            )
+            linkedin_posts = search_linkedin_hiring_posts(page, adapter, db, max_posts=10)  # type: ignore[arg-type]
             search_linkedin_people(page, adapter, db, max_people=7)  # type: ignore[arg-type]
             li_res = run_linkedin_daily_batch(page, adapter, db)  # type: ignore[arg-type]
             linkedin_sent = int(li_res.get("sent") or 0)
@@ -217,6 +246,8 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
     return {
         "ran": True,
         "portals": portal_summary,
+        "portal_applied": portal_applied,
+        "linkedin_posts": linkedin_posts,
         "linkedin_sent": linkedin_sent,
         "human_gates": adapter.human_prompts,
     }
@@ -225,11 +256,13 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
 def send_daily_summary_email(
     profile: dict[str, Any],
     sent_count: int,
+    sent_details: list[str],
     high_matches: list[dict[str, Any]],
+    feed_counts: dict[str, int],
     errors: list[str],
     portal_report: dict[str, Any] | None = None,
 ) -> bool:
-    """Send a daily summary report to the user's own Gmail inbox."""
+    """Send a complete 3-section summary email (Gmail + Job Sites + LinkedIn)."""
     sender = (profile.get("email") or "").strip()
     app_pass = (profile.get("gmail_app_password") or "").replace(" ", "").strip()
     if not sender or not app_pass:
@@ -238,34 +271,79 @@ def send_daily_summary_email(
     lines = [
         f"Hi {profile.get('full_name') or 'Nishant'},",
         "",
-        "Here is your Daily 24/7 Cloud Job Apply Summary:",
-        f"- Gmail Applications Sent Today: {sent_count}",
-        f"- High-Match Jobs Found Today: {len(high_matches)}",
+        "=== 1. GMAIL DIRECT APPLICATIONS ===",
+        f"- Emails Sent Today: {sent_count} / {profile.get('daily_gmail_limit', 10)}",
     ]
+    for d in sent_details[:10]:
+        lines.append(f"  * {d}")
+
+    lines.extend(["", "=== 2. JOB PORTALS & CLOUD FEEDS UPDATE ==="])
+    if feed_counts:
+        feed_line = ", ".join(f"{k}: {v}" for k, v in feed_counts.items())
+        lines.append(f"- Cloud Public Feeds High Matches: {feed_line}")
+
     if portal_report and portal_report.get("ran"):
-        lines.append(f"- Cloud LinkedIn Outreach Sent: {portal_report.get('linkedin_sent', 0)}")
+        psummary = (portal_report.get("portals") or {}).get("summary") or {}
+        if psummary:
+            lines.append("- Portal Scan Results: " + ", ".join(f"{k}: {v}" for k, v in psummary.items()))
+        papplied = portal_report.get("portal_applied") or {}
+        lines.append(f"- Portal Applications Submitted in Cloud: {papplied.get('applied', 0)}")
+
+    lines.append("")
+    if high_matches:
+        lines.append("Top High-Match Jobs Ready to Review / Quick Apply:")
+        for job in high_matches[:15]:
+            lines.append(f"  * [{job['score']}% | {job['source']}] {job['title']} at {job['company']} -> {job['url']}")
+    else:
+        lines.append("No new cloud feed matches above threshold today.")
+
+    lines.extend([
+        "",
+        "1-Tap Mobile Search Links (Pre-filtered for your .NET / ASP.NET Core Stack):",
+        f"  * Naukri: {build_naukri_search_url(profile)}",
+        f"  * Indeed India: {build_platform_search_url('indeed', profile)}",
+        f"  * WorkIndia: {build_platform_search_url('workindia', profile)}",
+        f"  * Hirist.tech: {build_platform_search_url('hirist', profile)}",
+        f"  * Shine: {build_platform_search_url('shine', profile)}",
+        f"  * Foundit: {build_platform_search_url('foundit', profile)}",
+        f"  * NaukriGulf: {build_platform_search_url('naukrigulf', profile)}",
+    ])
+
+    lines.extend(["", "=== 3. LINKEDIN CONNECTIONS & HIRING POSTS UPDATE ==="])
+    if portal_report and portal_report.get("ran"):
+        lines.append(f"- LinkedIn Messages Sent in Cloud: {portal_report.get('linkedin_sent', 0)}")
+        lposts = portal_report.get("linkedin_posts") or {}
+        lines.append(f"- LinkedIn Hiring Posts HR Emails Found: {lposts.get('found_emails', 0)}")
         gates = portal_report.get("human_gates") or []
         if gates:
-            lines.append(f"- Portals Needing Quick Mobile Sign-in/OTP: {len(gates)}")
-    lines.append("")
+            lines.append("- Verification / Security Gates Seen on Cloud IP:")
+            for g in dict.fromkeys(gates):
+                lines.append(f"  * {g}")
+    else:
+        lines.append("- Cloud browser portals did not run (CLOUD_SESSION_B64 missing).")
 
-    if high_matches:
-        lines.append("Top Matching Jobs to Check/Quick-Apply:")
-        for job in high_matches[:12]:
-            lines.append(f"  * [{job['score']}%] {job['title']} at {job['company']} -> {job['url']}")
-        lines.append("")
+    lines.extend([
+        "",
+        "1-Tap LinkedIn Links (Use on Phone Browser / App):",
+        f"  * LinkedIn Hiring Posts (.NET + Gmail): {build_linkedin_hiring_posts_url(profile)}",
+        f"  * LinkedIn 1st-Degree Connections: {build_linkedin_people_url(profile, first_degree_only=True)}",
+    ])
+
     if errors:
-        lines.append("Notes / Attention Needed:")
-        for err in errors[:5]:
+        lines.extend(["", "=== NOTES / ATTENTION NEEDED ==="])
+        for err in errors[:6]:
             lines.append(f"  - {err}")
-        lines.append("")
 
-    lines.append("Sent automatically by your Daily Job Apply Studio Cloud Runner.")
+    lines.extend(["", "Sent automatically by Daily Job Apply Studio."])
 
     msg = EmailMessage()
     msg["From"] = sender
     msg["To"] = sender
-    msg["Subject"] = f"Daily Job Summary: {sent_count} Applied | {len(high_matches)} High-Match Jobs"
+    msg["Subject"] = (
+        f"Job Update: {sent_count} Gmail | "
+        f"{len(high_matches)} High-Match Jobs | "
+        f"LI: {(portal_report or {}).get('linkedin_sent', 0)}"
+    )
     msg.set_content("\n".join(lines))
 
     try:
@@ -289,7 +367,11 @@ def run_daily_cloud_cycle(
     database = db or Database()
     profile = _hydrate_profile_from_env(database)
 
-    high_matches = [] if skip_feeds else fetch_public_matching_jobs(database, profile)
+    if skip_feeds:
+        high_matches, feed_counts = [], {}
+    else:
+        high_matches, feed_counts = fetch_public_matching_jobs(database, profile)
+
     portal_report = {"ran": False} if skip_portals else run_cloud_browser_portals(database)
 
     usage = database.get_daily_usage()
@@ -300,11 +382,13 @@ def run_daily_cloud_cycle(
     ][:remaining]
 
     sent_count = 0
+    sent_details: list[str] = []
     errors: list[str] = []
     for idx, item in enumerate(candidates):
         res = dispatch_single_email(database, int(item["id"]), draft_only=False)
         if res.get("ok"):
             sent_count += 1
+            sent_details.append(f"{item['recipient_email']} ({item.get('company') or item.get('role_title')})")
         else:
             errors.append(res.get("error") or f"Failed {item['recipient_email']}")
         if idx < len(candidates) - 1 and not no_delay:
@@ -312,11 +396,14 @@ def run_daily_cloud_cycle(
 
     summary_sent = False
     if send_summary:
-        summary_sent = send_daily_summary_email(profile, sent_count, high_matches, errors, portal_report)
+        summary_sent = send_daily_summary_email(
+            profile, sent_count, sent_details, high_matches, feed_counts, errors, portal_report
+        )
 
     return {
         "sent_count": sent_count,
         "high_matches_found": len(high_matches),
+        "feed_counts": feed_counts,
         "portal_report": portal_report,
         "errors": errors,
         "summary_sent": summary_sent,
