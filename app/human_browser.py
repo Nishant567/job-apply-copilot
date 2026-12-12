@@ -37,9 +37,9 @@ LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
     # Batch 1 (5 Core India + Social)
     {"key": "naukri", "label": "Naukri.com", "login_url": "https://www.naukri.com/nlogin/login", "domains": ("naukri.com",), "auth_names": ("nauk_at", "NKWAP", "nauk_sid", "PHPSESSID"), "group": "batch1"},
     {"key": "linkedin", "label": "LinkedIn", "login_url": "https://www.linkedin.com/login", "domains": ("linkedin.com",), "auth_names": ("li_at",), "group": "batch1"},
-    {"key": "hirist", "label": "Hirist.tech", "login_url": "https://www.hirist.tech/login", "domains": ("hirist.tech", "hirist.com"), "auth_names": (), "group": "batch1"},
+    {"key": "hirist", "label": "Hirist.tech", "login_url": "https://www.hirist.tech/", "domains": ("hirist.tech", "hirist.com"), "auth_names": (), "group": "batch1"},
     {"key": "instahyre", "label": "Instahyre", "login_url": "https://www.instahyre.com/login/", "domains": ("instahyre.com",), "auth_names": (), "group": "batch1"},
-    {"key": "cutshort", "label": "Cutshort", "login_url": "https://cutshort.io/login", "domains": ("cutshort.io",), "auth_names": (), "group": "batch1"},
+    {"key": "cutshort", "label": "Cutshort", "login_url": "https://cutshort.io/", "domains": ("cutshort.io",), "auth_names": (), "group": "batch1"},
     # Batch 2 (5 Top Indian Boards + NextHire)
     {"key": "nexthire", "label": "NextHire", "login_url": "https://www.nexthire.in/", "domains": ("nexthire.in", "nexthire.co", "mynexthire.com"), "auth_names": (), "group": "batch2"},
     {"key": "apna", "label": "Apna Jobs", "login_url": "https://apna.co/login", "domains": ("apna.co",), "auth_names": (), "group": "batch2"},
@@ -361,15 +361,30 @@ class BrowserWorker:
 
         self._playwright = sync_playwright().start()
         headless = os.environ.get("HEADLESS_BROWSER", "").lower() in ("1", "true", "yes")
-        launch_kwargs = {
-            "user_data_dir": str(BROWSER_PROFILE_DIR),
-            "headless": headless,
-            "viewport": {"width": 1320, "height": 860},
-            "args": [
-                "--disable-blink-features=AutomationControlled",
-                "--start-maximized",
-            ],
-        }
+        is_xvfb = os.environ.get("DISPLAY", "").startswith(":")
+        if is_xvfb:
+            launch_kwargs: dict[str, Any] = {
+                "user_data_dir": str(BROWSER_PROFILE_DIR),
+                "headless": headless,
+                "no_viewport": True,
+                "args": [
+                    "--disable-blink-features=AutomationControlled",
+                    "--window-position=8,8",
+                    "--window-size=1320,835",
+                    "--hide-crash-restore-bubble",
+                ],
+            }
+        else:
+            launch_kwargs = {
+                "user_data_dir": str(BROWSER_PROFILE_DIR),
+                "headless": headless,
+                "viewport": {"width": 1320, "height": 860},
+                "args": [
+                    "--disable-blink-features=AutomationControlled",
+                    "--start-maximized",
+                    "--hide-crash-restore-bubble",
+                ],
+            }
         # Prefer real Chrome or Edge so sessions and browser fingerprint look completely natural
         for channel in ("chrome", "msedge", None):
             try:
