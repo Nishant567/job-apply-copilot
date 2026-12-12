@@ -2,6 +2,7 @@
 set -e
 
 echo "=== Installing system packages for Cloud Browser Screen ==="
+sudo rm -f /etc/apt/sources.list.d/yarn.list || true
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   nginx \
