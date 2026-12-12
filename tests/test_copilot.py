@@ -465,6 +465,36 @@ class CopilotTests(unittest.TestCase):
         self.assertEqual(res["total_found"], 0)
         self.assertEqual(set(res["summary"].keys()), {"hirist", "indeed"})
 
+    def test_saved_portal_login_detector_accuracy(self) -> None:
+        from app.human_browser import LOGIN_PORTAL_TARGETS, get_saved_portal_logins
+
+        data_dir = Path(self.tmp.name) / "d"
+        prof_dir = Path(self.tmp.name) / "p"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        prof_dir.mkdir(parents=True, exist_ok=True)
+
+        # Fake cloud_session.json: LinkedIn + Naukri + Hirist auth cookies vs pure analytics cookie on Indeed
+        session_payload = {
+            "cookies": [
+                {"domain": ".linkedin.com", "name": "li_at", "value": "x"},
+                {"domain": ".naukri.com", "name": "NKWAP", "value": "y"},
+                {"domain": ".hirist.tech", "name": "hirist_session", "value": "z"},
+                {"domain": ".indeed.com", "name": "_ga", "value": "ga123"},
+            ]
+        }
+        (data_dir / "cloud_session.json").write_text(json.dumps(session_payload), encoding="utf-8")
+
+        statuses = get_saved_portal_logins(data_dir=data_dir, profile_dir=prof_dir)
+        by_key = {s["key"]: s for s in statuses}
+        self.assertEqual(len(statuses), len(LOGIN_PORTAL_TARGETS))
+        self.assertEqual(len(statuses), 18)
+        self.assertTrue(by_key["linkedin"]["logged_in"])
+        self.assertTrue(by_key["naukri"]["logged_in"])
+        self.assertTrue(by_key["hirist"]["logged_in"])
+        # Analytics-only cookie (_ga) must NOT falsely report Indeed as logged in
+        self.assertFalse(by_key["indeed"]["logged_in"])
+        self.assertFalse(by_key["instagram"]["logged_in"])
+
 
 if __name__ == "__main__":
     unittest.main()

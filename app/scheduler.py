@@ -39,16 +39,25 @@ class DailyCloudScheduler:
     def run_once_now(self) -> dict[str, Any]:
         """Execute one full cloud cycle safely using persisted container session."""
         from cloud_runner import fetch_public_matching_jobs, send_daily_summary_email
+        from app.contact_harvester import harvest_public_web_contacts, harvest_via_google_browser
         from app.gmail_engine import compute_human_email_delay, dispatch_single_email
         from app.linkedin_engine import run_linkedin_daily_batch, search_linkedin_hiring_posts, search_linkedin_people
         from app.platforms_engine import run_multiplatform_daily_batch, search_all_platforms
 
         profile = self.db.get_profile()
         high_matches, feed_counts = fetch_public_matching_jobs(self.db, profile)
+        try:
+            harvest_report = harvest_public_web_contacts(self.db, fetch_pages=True)
+        except Exception as exc:
+            harvest_report = {"found_emails": 0, "found_phones": 0, "error": str(exc)}
 
         # If running in a container with Xvfb/Chrome, use the persistent logged-in BrowserWorker
         portal_report: dict[str, Any] = {"ran": False, "reason": "Waiting for first browser sign-in"}
         done_evt = threading.Event()
+        all_portals = [
+            "naukri", "nexthire", "hirist", "apna", "glassdoor",
+            "workindia", "shine", "instahyre", "cutshort", "foundit", "timesjobs", "naukrigulf",
+        ]
 
         def _cloud_browser_job(page, worker):
             nonlocal portal_report
@@ -57,15 +66,16 @@ class DailyCloudScheduler:
                     page,
                     worker,
                     self.db,
-                    platforms=["naukri", "indeed", "workindia", "hirist", "shine", "foundit", "naukrigulf"],
+                    platforms=all_portals,
                     max_per_platform=8,
                 )
                 p_app = run_multiplatform_daily_batch(
                     page,
                     worker,
                     self.db,
-                    platforms=["naukri", "indeed", "workindia", "hirist", "shine", "foundit", "naukrigulf"],
+                    platforms=all_portals,
                 )
+                harvest_via_google_browser(page, worker, self.db, max_per_source=5)
                 l_posts = search_linkedin_hiring_posts(page, worker, self.db, max_posts=10)
                 search_linkedin_people(page, worker, self.db, max_people=7)
                 l_sent = run_linkedin_daily_batch(page, worker, self.db)
@@ -106,7 +116,7 @@ class DailyCloudScheduler:
                 time.sleep(compute_human_email_delay())
 
         send_daily_summary_email(
-            profile, sent_count, sent_details, high_matches, feed_counts, errors, portal_report
+            profile, sent_count, sent_details, high_matches, feed_counts, errors, portal_report, harvest_report
         )
         result = {
             "sent_count": sent_count,

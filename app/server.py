@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from .config import DEFAULT_HOST, DEFAULT_PORT, RESUMES_DIR, WEB_DIR, ensure_directories
+from .config import DATA_DIR, DEFAULT_HOST, DEFAULT_PORT, RESUMES_DIR, WEB_DIR, ensure_directories
 from .contact_harvester import HARVEST_SOURCES, harvest_public_web_contacts, harvest_via_google_browser
 from .db import Database
 from .gmail_engine import (
@@ -25,7 +25,12 @@ from .gmail_engine import (
     compute_human_email_delay,
     dispatch_single_email,
 )
-from .human_browser import BrowserWorker, human_delay
+from .human_browser import (
+    LOGIN_PORTAL_TARGETS,
+    BrowserWorker,
+    get_saved_portal_logins,
+    human_delay,
+)
 from .linkedin_engine import (
     run_linkedin_daily_batch,
     search_linkedin_hiring_posts,
@@ -170,6 +175,7 @@ def create_handler(state: AppState):
                         "is_cloud_container": bool(os.environ.get("DISPLAY") and os.environ.get("ENABLE_CLOUD_SCHEDULER")),
                         "email_batch": dict(state.email_batch_status),
                         "gmail_cli_available": check_gmail_cli_available(),
+                        "login_statuses": get_saved_portal_logins(),
                         "jobs": state.db.list_jobs(limit=120),
                         "emails": state.db.list_emails(limit=120),
                         "linkedin_contacts": state.db.list_linkedin_contacts(limit=120),
@@ -183,6 +189,7 @@ def create_handler(state: AppState):
                         "usage": state.db.get_daily_usage(),
                         "worker": state.worker.get_status(),
                         "email_batch": dict(state.email_batch_status),
+                        "login_statuses": get_saved_portal_logins(),
                     }
                 )
 
@@ -234,33 +241,45 @@ def create_handler(state: AppState):
                 return self._send_json({"ok": True, "profile": updated})
 
             if path == "/api/browser/login":
-                platform = (data.get("platform") or "core").strip()
+                platform = (data.get("platform") or "priority").strip().lower()
+                target_map = {t["key"]: t for t in LOGIN_PORTAL_TARGETS}
+
                 def _open_login_tabs(page, worker):
-                    urls = [
-                        "https://www.naukri.com/nlogin/login",
-                        "https://www.linkedin.com/login",
-                    ]
-                    if platform == "all":
-                        # Open top active portals first so browser stays responsive
-                        for pkey in ("indeed", "workindia", "hirist", "shine", "instahyre", "foundit", "naukrigulf"):
-                            if pkey in PLATFORM_SPECS:
-                                urls.append(PLATFORM_SPECS[pkey].login_url)
-                    elif platform in PLATFORM_SPECS:
-                        urls = [PLATFORM_SPECS[platform].login_url]
-                    worker.set_progress(0, len(urls), f"Opening {len(urls)} portal login tab(s)...")
-                    page.goto(urls[0], wait_until="domcontentloaded", timeout=45000)
+                    if platform in target_map:
+                        chosen = [target_map[platform]]
+                    elif platform in ("priority", "core"):
+                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == "priority"]
+                    elif platform == "batch2":
+                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == "batch2"]
+                    elif platform == "batch3":
+                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == "batch3"]
+                    else:
+                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] in ("priority", "batch2")]
+
+                    urls = [t["login_url"] for t in chosen]
+                    labels = ", ".join(t["label"] for t in chosen)
+                    worker.set_progress(0, len(urls), f"Opening login tab(s): {labels}...")
+                    try:
+                        page.goto(urls[0], wait_until="domcontentloaded", timeout=35000)
+                    except Exception:
+                        pass
                     for idx, u in enumerate(urls[1:], start=2):
                         human_delay(0.5, 1.0)
                         p_extra = page.context.new_page()
                         try:
-                            p_extra.goto(u, wait_until="domcontentloaded", timeout=35000)
+                            p_extra.goto(u, wait_until="domcontentloaded", timeout=30000)
                         except Exception:
                             pass
                         worker.set_progress(idx, len(urls), f"Opened {idx}/{len(urls)} tabs")
+
                     worker.wait_for_human(
-                        "Login tabs opened in Chrome. Sign in to the portals you use (sessions stay saved), then click Resume."
+                        f"Opened {labels} in Chrome. Log in to those portals (1-time setup — stays saved!), then click Resume."
                     )
-                    return {"ready": True}
+                    try:
+                        page.context.storage_state(path=str(DATA_DIR / "cloud_session.json"))
+                    except Exception:
+                        pass
+                    return {"ready": True, "opened": [t["key"] for t in chosen]}
 
                 accepted = state.worker.submit("Account Login Session", _open_login_tabs)
                 if not accepted:

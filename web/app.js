@@ -9,6 +9,7 @@ const state = {
   emails: [],
   linkedin: [],
   logs: [],
+  loginStatuses: [],
   gmailCliAvailable: false,
 };
 
@@ -333,6 +334,7 @@ async function refreshAll() {
   state.emails = data.emails || [];
   state.linkedin = data.linkedin_contacts || [];
   state.logs = data.logs || [];
+  state.loginStatuses = data.login_statuses || [];
   state.gmailCliAvailable = Boolean(data.gmail_cli_available);
 
   const vncBtn = document.getElementById("btn-cloud-vnc");
@@ -346,7 +348,38 @@ async function refreshAll() {
   renderJobs();
   renderLinkedIn();
   renderLogs();
+  renderLoginHub();
   fillProfileForm();
+}
+
+function renderLoginHub() {
+  const grid = document.getElementById("login-hub-grid");
+  const summary = document.getElementById("login-hub-summary");
+  if (!grid) return;
+  const list = state.loginStatuses || [];
+  const savedCount = list.filter((x) => x.logged_in).length;
+  if (summary) {
+    summary.textContent = `${savedCount} / ${list.length || 18} Saved`;
+  }
+  if (!list.length) {
+    grid.innerHTML = `<span class="muted">Loading login statuses...</span>`;
+    return;
+  }
+  grid.innerHTML = list
+    .map((item) => {
+      const badge = item.logged_in
+        ? `<span class="badge badge-success">Saved</span>`
+        : `<span class="badge badge-warn">Login Needed</span>`;
+      const btnLabel = item.logged_in ? "Re-Login" : "Log In";
+      return `<div class="login-tile">
+        <div class="login-tile-meta">
+          <span class="login-tile-title">${escapeHtml(item.label)}</span>
+          <div>${badge}</div>
+        </div>
+        <button type="button" class="btn btn-small ${item.logged_in ? "btn-secondary" : "btn-primary"}" data-login-portal="${escapeHtml(item.key)}">${btnLabel}</button>
+      </div>`;
+    })
+    .join("");
 }
 
 function setupTabs() {
@@ -627,8 +660,28 @@ function setupActions() {
 
   document.getElementById("btn-login-all-portals")?.addEventListener("click", async () => {
     try {
-      await apiPost("/api/browser/login", { platform: "all" });
-      showToast("Opening Naukri, LinkedIn, Indeed, Shine, Gulf, Foundit & Hirist for login...");
+      await apiPost("/api/browser/login", { platform: "priority" });
+      showToast("Opening Core 6 (Naukri, LinkedIn, NextHire, Hirist, Apna, Glassdoor) for 1-time login...");
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-login-batch2")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/browser/login", { platform: "batch2" });
+      showToast("Opening WorkIndia, Shine, Instahyre, Cutshort, Foundit & TimesJobs for login...");
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-login-batch3")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/browser/login", { platform: "batch3" });
+      showToast("Opening NaukriGulf, GulfTalent, Wellfound, Weekday, Indeed & Instagram for login...");
       await refreshAll();
     } catch (err) {
       showToast(err.message);
@@ -769,8 +822,20 @@ function setupActions() {
     }
   });
 
-  // Table row actions (event delegation)
+  // Table row actions & Login Hub portal triggers (event delegation)
   document.addEventListener("click", async (e) => {
+    const loginBtn = e.target.closest("[data-login-portal]");
+    if (loginBtn) {
+      const pkey = loginBtn.dataset.loginPortal;
+      try {
+        await apiPost("/api/browser/login", { platform: pkey });
+        showToast(`Opening ${pkey} login tab in Chrome...`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
     const btn = e.target.closest("[data-action]");
     if (!btn) return;
     const action = btn.dataset.action;
@@ -838,6 +903,10 @@ function setupActions() {
       state.usage = s.usage;
       state.worker = s.worker;
       state.emailBatch = s.email_batch;
+      if (Array.isArray(s.login_statuses)) {
+        state.loginStatuses = s.login_statuses;
+        renderLoginHub();
+      }
       renderUsage();
       renderWorkerAndBatch();
       const nowRunning = state.worker?.state === "running" || state.emailBatch?.running;

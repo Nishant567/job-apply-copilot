@@ -7,6 +7,9 @@ import json
 import os
 import queue
 import random
+import shutil
+import sqlite3
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -29,6 +32,104 @@ HUMAN_GATE_MARKERS = (
     "two-step verification",
     "checkpoint/challenge",
 )
+
+LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
+    {"key": "naukri", "label": "Naukri.com", "login_url": "https://www.naukri.com/nlogin/login", "domains": ("naukri.com",), "auth_names": ("nauk_at", "NKWAP", "nauk_sid", "PHPSESSID"), "group": "priority"},
+    {"key": "linkedin", "label": "LinkedIn", "login_url": "https://www.linkedin.com/login", "domains": ("linkedin.com",), "auth_names": ("li_at",), "group": "priority"},
+    {"key": "nexthire", "label": "NextHire", "login_url": "https://www.nexthire.in/", "domains": ("nexthire.in", "nexthire.co", "mynexthire.com"), "auth_names": (), "group": "priority"},
+    {"key": "hirist", "label": "Hirist.tech", "login_url": "https://www.hirist.tech/login", "domains": ("hirist.tech", "hirist.com"), "auth_names": (), "group": "priority"},
+    {"key": "apna", "label": "Apna Jobs", "login_url": "https://apna.co/login", "domains": ("apna.co",), "auth_names": (), "group": "priority"},
+    {"key": "glassdoor", "label": "Glassdoor India", "login_url": "https://www.glassdoor.co.in/profile/login_input.htm", "domains": ("glassdoor.co.in", "glassdoor.com"), "auth_names": (), "group": "priority"},
+    {"key": "workindia", "label": "WorkIndia", "login_url": "https://www.workindia.in/login/", "domains": ("workindia.in",), "auth_names": (), "group": "batch2"},
+    {"key": "shine", "label": "Shine.com", "login_url": "https://www.shine.com/myshine/login/", "domains": ("shine.com",), "auth_names": (), "group": "batch2"},
+    {"key": "instahyre", "label": "Instahyre", "login_url": "https://www.instahyre.com/login/", "domains": ("instahyre.com",), "auth_names": (), "group": "batch2"},
+    {"key": "cutshort", "label": "Cutshort", "login_url": "https://cutshort.io/login", "domains": ("cutshort.io",), "auth_names": (), "group": "batch2"},
+    {"key": "foundit", "label": "Foundit (Monster)", "login_url": "https://www.foundit.in/rio/login", "domains": ("foundit.in",), "auth_names": (), "group": "batch2"},
+    {"key": "timesjobs", "label": "TimesJobs", "login_url": "https://www.timesjobs.com/candidate/login.html", "domains": ("timesjobs.com",), "auth_names": (), "group": "batch2"},
+    {"key": "indeed", "label": "Indeed India", "login_url": "https://secure.indeed.com/auth", "domains": ("indeed.com",), "auth_names": (), "group": "batch3"},
+    {"key": "wellfound", "label": "Wellfound", "login_url": "https://wellfound.com/login", "domains": ("wellfound.com",), "auth_names": (), "group": "batch3"},
+    {"key": "weekday", "label": "Weekday", "login_url": "https://jobs.weekday.works/", "domains": ("weekday.works",), "auth_names": (), "group": "batch3"},
+    {"key": "naukrigulf", "label": "NaukriGulf", "login_url": "https://www.naukrigulf.com/jobseeker/login", "domains": ("naukrigulf.com",), "auth_names": (), "group": "batch3"},
+    {"key": "gulftalent", "label": "GulfTalent", "login_url": "https://www.gulftalent.com/candidates/login", "domains": ("gulftalent.com",), "auth_names": (), "group": "batch3"},
+    {"key": "instagram", "label": "Instagram (Reels & Posts)", "login_url": "https://www.instagram.com/accounts/login/", "domains": ("instagram.com",), "auth_names": ("sessionid", "ds_user_id"), "group": "batch3"},
+]
+
+_ANALYTICS_COOKIE_PREFIXES = ("_ga", "_gid", "_gat", "_fbp", "_gcl", "__utma", "__utmb", "__utmc", "__utmz")
+
+
+def _read_cookie_pairs(data_dir: Path = DATA_DIR, profile_dir: Path = BROWSER_PROFILE_DIR) -> list[tuple[str, str]]:
+    """Read (domain, cookie_name) pairs from saved storage_state or Chromium cookie DB safely."""
+    pairs: list[tuple[str, str]] = []
+    state_file = data_dir / "cloud_session.json"
+    if state_file.is_file():
+        try:
+            payload = json.loads(state_file.read_text(encoding="utf-8"))
+            for c in payload.get("cookies") or []:
+                dom = str(c.get("domain") or "").lower().lstrip(".")
+                name = str(c.get("name") or "")
+                if dom and name:
+                    pairs.append((dom, name))
+        except Exception:
+            pass
+
+    for rel in ("Default/Network/Cookies", "Default/Cookies"):
+        cookie_db = profile_dir / rel
+        if not cookie_db.is_file():
+            continue
+        tmp_copy = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(suffix=".db")
+            os.close(fd)
+            tmp_copy = Path(tmp_path)
+            shutil.copy2(cookie_db, tmp_copy)
+            conn = sqlite3.connect(tmp_copy, timeout=2.0)
+            for host_key, name in conn.execute("SELECT host_key, name FROM cookies").fetchall():
+                dom = str(host_key or "").lower().lstrip(".")
+                if dom and name:
+                    pairs.append((dom, str(name)))
+            conn.close()
+            break
+        except Exception:
+            pass
+        finally:
+            if tmp_copy and tmp_copy.exists():
+                try:
+                    tmp_copy.unlink()
+                except OSError:
+                    pass
+    return pairs
+
+
+def get_saved_portal_logins(data_dir: Path = DATA_DIR, profile_dir: Path = BROWSER_PROFILE_DIR) -> list[dict[str, Any]]:
+    """Return login/session status for all 18 job portals & social platforms."""
+    pairs = _read_cookie_pairs(data_dir=data_dir, profile_dir=profile_dir)
+    statuses: list[dict[str, Any]] = []
+    for target in LOGIN_PORTAL_TARGETS:
+        domains = target["domains"]
+        auth_names = tuple(n.lower() for n in target["auth_names"])
+        matching = [
+            name
+            for dom, name in pairs
+            if any(dom == d or dom.endswith(f".{d}") for d in domains)
+        ]
+        non_analytics = [
+            name for name in matching if not name.lower().startswith(_ANALYTICS_COOKIE_PREFIXES)
+        ]
+        if auth_names:
+            logged_in = any(name.lower() in auth_names for name in matching)
+        else:
+            logged_in = len(non_analytics) >= 1
+        statuses.append(
+            {
+                "key": target["key"],
+                "label": target["label"],
+                "login_url": target["login_url"],
+                "group": target["group"],
+                "logged_in": logged_in,
+                "cookie_count": len(matching),
+            }
+        )
+    return statuses
 
 
 def human_delay(min_s: float = 1.2, max_s: float = 3.2) -> None:

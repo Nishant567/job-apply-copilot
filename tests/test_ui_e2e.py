@@ -80,8 +80,10 @@ class UiE2ETests(unittest.TestCase):
                     self.assertFalse(tablist_overflow, "Tablist should fit without scrolling at 900px")
                     page.set_viewport_size({"width": 1280, "height": 840})
 
-                    # Switch to Profile & Resume tab and test validation + saving
+                    # Switch to Profile & Resume tab and test Login Hub + validation + saving
                     page.click("#tab-profile")
+                    self.assertTrue(page.is_visible("#login-hub-grid"))
+                    self.assertEqual(page.locator("[data-login-portal]").count(), 18)
                     page.click("#form-profile button[type='submit']")
                     self.assertEqual(page.get_attribute("#pf-full-name", "aria-invalid"), "true")
 

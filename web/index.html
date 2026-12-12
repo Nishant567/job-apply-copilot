@@ -461,8 +461,18 @@
               </div>
             </fieldset>
 
+            <fieldset class="mt-gap">
+              <legend>1-Time Saved Logins Hub — All 18 Tools &amp; Portals (<span id="login-hub-summary">0 / 18 Saved</span>)</legend>
+              <p class="hint">Click any portal below (or a 6-tab batch) to sign in ONCE inside Chrome. Your cookies stay saved automatically, and clicking Export Cloud Session updates your GitHub secret.</p>
+              <div class="btn-row">
+                <button type="button" id="btn-login-all-portals" class="btn btn-primary">Log In: Core 6 (Naukri, LinkedIn, NextHire, Hirist, Apna, Glassdoor)</button>
+                <button type="button" id="btn-login-batch2" class="btn btn-secondary">Log In: Next 6 (WorkIndia, Shine, Instahyre, Cutshort, Foundit, TimesJobs)</button>
+                <button type="button" id="btn-login-batch3" class="btn btn-secondary">Log In: Gulf, Remote &amp; Instagram</button>
+              </div>
+              <div id="login-hub-grid" class="login-hub-grid mt-gap-sm" aria-label="Portal Login Checklist"></div>
+            </fieldset>
+
             <div class="form-actions btn-row">
-              <button type="button" id="btn-login-all-portals" class="btn btn-secondary">Save Logins Once (Naukri, LinkedIn, Indeed, Shine...)</button>
               <button type="button" id="btn-export-cloud-session" class="btn btn-secondary">Export Cloud Session</button>
               <button type="submit" class="btn btn-primary">Save Profile &amp; Limits</button>
             </div>
