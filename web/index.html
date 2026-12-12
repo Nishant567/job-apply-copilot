@@ -203,23 +203,25 @@
             <div class="btn-row">
               <button type="button" id="btn-add-manual-job" class="btn btn-secondary">+ Paste Job / JD</button>
               <select id="portal-select" aria-label="Select Job Portal" class="portal-select">
-                <option value="all">All 16 Portals (Naukri + NextHire + Hirist + Apna + Glassdoor + More)</option>
+                <option value="all">All 18 Portals (Naukri + Hirist + Instahyre + Uplers + Snaphunt + More)</option>
                 <option value="naukri">1. Naukri.com (Max 10/day)</option>
-                <option value="nexthire">2. NextHire (Max 8/day)</option>
-                <option value="hirist">3. Hirist.tech (Max 8/day)</option>
-                <option value="apna">4. Apna Jobs (Max 8/day)</option>
-                <option value="glassdoor">5. Glassdoor India (Max 6/day)</option>
-                <option value="indeed">6. Indeed India (Max 8/day)</option>
-                <option value="workindia">7. WorkIndia (Max 8/day)</option>
-                <option value="instahyre">8. Instahyre (Max 8/day)</option>
-                <option value="shine">9. Shine.com (Max 8/day)</option>
-                <option value="cutshort">10. Cutshort (Max 8/day)</option>
-                <option value="foundit">11. Foundit / Monster (Max 8/day)</option>
-                <option value="timesjobs">12. TimesJobs (Max 8/day)</option>
-                <option value="wellfound">13. Wellfound (Max 6/day)</option>
-                <option value="weekday">14. Weekday (Max 6/day)</option>
-                <option value="naukrigulf">15. NaukriGulf (Max 6/day)</option>
-                <option value="gulftalent">16. GulfTalent (Max 6/day)</option>
+                <option value="hirist">2. Hirist.tech (Max 8/day)</option>
+                <option value="instahyre">3. Instahyre (Max 8/day)</option>
+                <option value="cutshort">4. Cutshort (Max 8/day)</option>
+                <option value="nexthire">5. NextHire (Max 8/day)</option>
+                <option value="uplers">6. Uplers (Max 8/day)</option>
+                <option value="snaphunt">7. Snaphunt (Max 8/day)</option>
+                <option value="apna">8. Apna Jobs (Max 8/day)</option>
+                <option value="glassdoor">9. Glassdoor India (Max 6/day)</option>
+                <option value="indeed">10. Indeed India (Max 8/day)</option>
+                <option value="workindia">11. WorkIndia (Max 8/day)</option>
+                <option value="shine">12. Shine.com (Max 8/day)</option>
+                <option value="foundit">13. Foundit / Monster (Max 8/day)</option>
+                <option value="timesjobs">14. TimesJobs (Max 8/day)</option>
+                <option value="wellfound">15. Wellfound (Max 6/day)</option>
+                <option value="weekday">16. Weekday (Max 6/day)</option>
+                <option value="naukrigulf">17. NaukriGulf (Max 6/day)</option>
+                <option value="gulftalent">18. GulfTalent (Max 6/day)</option>
               </select>
               <button type="button" id="btn-search-naukri" class="btn btn-secondary">Search Selected Portal</button>
               <button type="button" id="btn-apply-naukri-daily" class="btn btn-naukri">Apply High-Match Across Portals</button>
@@ -462,14 +464,15 @@
             </fieldset>
 
             <fieldset class="mt-gap">
-              <legend>1-Time Saved Logins Hub — All 18 Tools &amp; Portals (<span id="login-hub-summary">0 / 18 Saved</span>)</legend>
-              <p class="hint">Click any portal below (or a 6-tab batch) to sign in ONCE inside Chrome. Your cookies stay saved automatically, and clicking Export Cloud Session updates your GitHub secret.</p>
+              <legend>1-Time Saved Logins Hub — Top 20 Tools &amp; Portals (<span id="login-hub-summary">0 / 20 Saved</span>)</legend>
+              <p class="hint">Log in 5 portals at a time (light &amp; fast) or click any individual tool below. Sessions stay saved permanently across runs.</p>
               <div class="btn-row">
-                <button type="button" id="btn-login-all-portals" class="btn btn-primary">Log In: Core 6 (Naukri, LinkedIn, NextHire, Hirist, Apna, Glassdoor)</button>
-                <button type="button" id="btn-login-batch2" class="btn btn-secondary">Log In: Next 6 (WorkIndia, Shine, Instahyre, Cutshort, Foundit, TimesJobs)</button>
-                <button type="button" id="btn-login-batch3" class="btn btn-secondary">Log In: Gulf, Remote &amp; Instagram</button>
+                <button type="button" id="btn-login-all-portals" class="btn btn-primary">Batch 1 (5): Naukri, LinkedIn, Hirist, Instahyre, Cutshort</button>
+                <button type="button" id="btn-login-batch2" class="btn btn-secondary">Batch 2 (5): NextHire, Apna, Glassdoor, WorkIndia, Shine</button>
+                <button type="button" id="btn-login-batch3" class="btn btn-secondary">Batch 3 (5): Uplers, Snaphunt, Foundit, TimesJobs, Wellfound</button>
+                <button type="button" id="btn-login-batch4" class="btn btn-secondary">Batch 4 (5): Indeed, Weekday, NaukriGulf, GulfTalent, Instagram</button>
               </div>
-              <div id="login-hub-grid" class="login-hub-grid mt-gap-sm" aria-label="Portal Login Checklist"></div>
+              <div id="login-hub-grid" class="login-hub-grid mt-gap-sm" aria-label="Top 20 Portal Login Checklist"></div>
             </fieldset>
 
             <div class="form-actions btn-row">

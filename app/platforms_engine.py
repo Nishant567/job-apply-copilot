@@ -207,6 +207,28 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         location_selector=".location, td.location",
         apply_selector="button:has-text('Apply'), a:has-text('Apply Now')",
     ),
+    "uplers": PlatformSpec(
+        key="uplers",
+        label="Uplers",
+        base_url="https://platform.uplers.com",
+        login_url="https://platform.uplers.com/",
+        card_selector="div[class*='job-card'], div.job-listing, article",
+        title_selector="h2 a, h3 a, a[href*='job'], a[href*='opportunity']",
+        company_selector=".company-name, span[class*='company']",
+        location_selector=".location, span[class*='location']",
+        apply_selector="button:has-text('Apply'), a:has-text('Apply')",
+    ),
+    "snaphunt": PlatformSpec(
+        key="snaphunt",
+        label="Snaphunt",
+        base_url="https://snaphunt.com",
+        login_url="https://snaphunt.com/jobseekers",
+        card_selector="div[class*='JobCard'], div.job-card, article",
+        title_selector="a[href*='/jobs/'], h2 a, h3 a",
+        company_selector="span[class*='company'], p[class*='company']",
+        location_selector="span[class*='location'], p[class*='location']",
+        apply_selector="button:has-text('Apply'), a:has-text('Apply')",
+    ),
 }
 
 
@@ -250,6 +272,8 @@ def build_platform_search_url(platform_key: str, profile: dict[str, Any]) -> str
         "weekday": f"https://jobs.weekday.works/?q={quote_plus(primary_query)}",
         "naukrigulf": f"https://www.naukrigulf.com/{slug}-jobs?xz=1&exp={exp}",
         "gulftalent": f"https://www.gulftalent.com/jobs/search?pos_ref={quote_plus(primary_query)}",
+        "uplers": f"https://platform.uplers.com/jobs?search={quote_plus(primary_query)}",
+        "snaphunt": f"https://snaphunt.com/jobs?keyword={quote_plus(primary_query)}&location={quote_plus(loc)}",
     }
     if platform_key not in url_map:
         raise ValueError(f"Unsupported platform: {platform_key}")
@@ -461,8 +485,8 @@ def search_all_platforms(
     """Scan all configured job portals sequentially, skipping any blocked by CAPTCHA/Cloudflare."""
     default_order = [
         "naukri", "nexthire", "hirist", "apna", "glassdoor", "workindia", "shine",
-        "instahyre", "cutshort", "foundit", "timesjobs", "naukrigulf", "gulftalent",
-        "wellfound", "weekday", "indeed",
+        "instahyre", "cutshort", "uplers", "snaphunt", "foundit", "timesjobs",
+        "naukrigulf", "gulftalent", "wellfound", "weekday", "indeed",
     ]
     targets = platforms or [k for k in default_order if k in PLATFORM_DAILY_LIMITS]
     summary: dict[str, int] = {}

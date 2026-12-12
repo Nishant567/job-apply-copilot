@@ -31,6 +31,8 @@ PLATFORM_DAILY_LIMITS: dict[str, int] = {
     "cutshort": 8,
     "foundit": 8,
     "timesjobs": 8,
+    "uplers": 8,
+    "snaphunt": 8,
     "wellfound": 6,
     "weekday": 6,
     "naukrigulf": 6,

@@ -359,7 +359,7 @@ function renderLoginHub() {
   const list = state.loginStatuses || [];
   const savedCount = list.filter((x) => x.logged_in).length;
   if (summary) {
-    summary.textContent = `${savedCount} / ${list.length || 18} Saved`;
+    summary.textContent = `${savedCount} / ${list.length || 20} Saved`;
   }
   if (!list.length) {
     grid.innerHTML = `<span class="muted">Loading login statuses...</span>`;
@@ -639,7 +639,7 @@ function setupActions() {
     try {
       const platform = document.getElementById("portal-select").value || "all";
       await apiPost("/api/portals/search", { platform, max_jobs: 12 });
-      showToast(`Searching ${platform === "all" ? "all 16 job portals" : platform}...`);
+      showToast(`Searching ${platform === "all" ? "all 18 job portals" : platform}...`);
       await refreshAll();
     } catch (err) {
       showToast(err.message);
@@ -660,8 +660,8 @@ function setupActions() {
 
   document.getElementById("btn-login-all-portals")?.addEventListener("click", async () => {
     try {
-      await apiPost("/api/browser/login", { platform: "priority" });
-      showToast("Opening Core 6 (Naukri, LinkedIn, NextHire, Hirist, Apna, Glassdoor) for 1-time login...");
+      await apiPost("/api/browser/login", { platform: "batch1" });
+      showToast("Opening Batch 1 (Naukri, LinkedIn, Hirist, Instahyre, Cutshort) for 1-time login...");
       await refreshAll();
     } catch (err) {
       showToast(err.message);
@@ -671,7 +671,7 @@ function setupActions() {
   document.getElementById("btn-login-batch2")?.addEventListener("click", async () => {
     try {
       await apiPost("/api/browser/login", { platform: "batch2" });
-      showToast("Opening WorkIndia, Shine, Instahyre, Cutshort, Foundit & TimesJobs for login...");
+      showToast("Opening Batch 2 (NextHire, Apna, Glassdoor, WorkIndia, Shine) for login...");
       await refreshAll();
     } catch (err) {
       showToast(err.message);
@@ -681,7 +681,17 @@ function setupActions() {
   document.getElementById("btn-login-batch3")?.addEventListener("click", async () => {
     try {
       await apiPost("/api/browser/login", { platform: "batch3" });
-      showToast("Opening NaukriGulf, GulfTalent, Wellfound, Weekday, Indeed & Instagram for login...");
+      showToast("Opening Batch 3 (Uplers, Snaphunt, Foundit, TimesJobs, Wellfound) for login...");
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-login-batch4")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/browser/login", { platform: "batch4" });
+      showToast("Opening Batch 4 (Indeed, Weekday, NaukriGulf, GulfTalent, Instagram) for login...");
       await refreshAll();
     } catch (err) {
       showToast(err.message);

@@ -241,20 +241,18 @@ def create_handler(state: AppState):
                 return self._send_json({"ok": True, "profile": updated})
 
             if path == "/api/browser/login":
-                platform = (data.get("platform") or "priority").strip().lower()
+                platform = (data.get("platform") or "batch1").strip().lower()
                 target_map = {t["key"]: t for t in LOGIN_PORTAL_TARGETS}
 
                 def _open_login_tabs(page, worker):
                     if platform in target_map:
                         chosen = [target_map[platform]]
-                    elif platform in ("priority", "core"):
-                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == "priority"]
-                    elif platform == "batch2":
-                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == "batch2"]
-                    elif platform == "batch3":
-                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == "batch3"]
+                    elif platform in ("batch1", "priority", "core"):
+                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == "batch1"]
+                    elif platform in ("batch2", "batch3", "batch4"):
+                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == platform]
                     else:
-                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] in ("priority", "batch2")]
+                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] in ("batch1", "batch2")]
 
                     urls = [t["login_url"] for t in chosen]
                     labels = ", ".join(t["label"] for t in chosen)

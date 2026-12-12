@@ -56,7 +56,8 @@ class DailyCloudScheduler:
         done_evt = threading.Event()
         all_portals = [
             "naukri", "nexthire", "hirist", "apna", "glassdoor",
-            "workindia", "shine", "instahyre", "cutshort", "foundit", "timesjobs", "naukrigulf",
+            "workindia", "shine", "instahyre", "cutshort", "uplers",
+            "snaphunt", "foundit", "timesjobs", "naukrigulf",
         ]
 
         def _cloud_browser_job(page, worker):

@@ -34,24 +34,30 @@ HUMAN_GATE_MARKERS = (
 )
 
 LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
-    {"key": "naukri", "label": "Naukri.com", "login_url": "https://www.naukri.com/nlogin/login", "domains": ("naukri.com",), "auth_names": ("nauk_at", "NKWAP", "nauk_sid", "PHPSESSID"), "group": "priority"},
-    {"key": "linkedin", "label": "LinkedIn", "login_url": "https://www.linkedin.com/login", "domains": ("linkedin.com",), "auth_names": ("li_at",), "group": "priority"},
-    {"key": "nexthire", "label": "NextHire", "login_url": "https://www.nexthire.in/", "domains": ("nexthire.in", "nexthire.co", "mynexthire.com"), "auth_names": (), "group": "priority"},
-    {"key": "hirist", "label": "Hirist.tech", "login_url": "https://www.hirist.tech/login", "domains": ("hirist.tech", "hirist.com"), "auth_names": (), "group": "priority"},
-    {"key": "apna", "label": "Apna Jobs", "login_url": "https://apna.co/login", "domains": ("apna.co",), "auth_names": (), "group": "priority"},
-    {"key": "glassdoor", "label": "Glassdoor India", "login_url": "https://www.glassdoor.co.in/profile/login_input.htm", "domains": ("glassdoor.co.in", "glassdoor.com"), "auth_names": (), "group": "priority"},
+    # Batch 1 (5 Core India + Social)
+    {"key": "naukri", "label": "Naukri.com", "login_url": "https://www.naukri.com/nlogin/login", "domains": ("naukri.com",), "auth_names": ("nauk_at", "NKWAP", "nauk_sid", "PHPSESSID"), "group": "batch1"},
+    {"key": "linkedin", "label": "LinkedIn", "login_url": "https://www.linkedin.com/login", "domains": ("linkedin.com",), "auth_names": ("li_at",), "group": "batch1"},
+    {"key": "hirist", "label": "Hirist.tech", "login_url": "https://www.hirist.tech/login", "domains": ("hirist.tech", "hirist.com"), "auth_names": (), "group": "batch1"},
+    {"key": "instahyre", "label": "Instahyre", "login_url": "https://www.instahyre.com/login/", "domains": ("instahyre.com",), "auth_names": (), "group": "batch1"},
+    {"key": "cutshort", "label": "Cutshort", "login_url": "https://cutshort.io/login", "domains": ("cutshort.io",), "auth_names": (), "group": "batch1"},
+    # Batch 2 (5 Top Indian Boards + NextHire)
+    {"key": "nexthire", "label": "NextHire", "login_url": "https://www.nexthire.in/", "domains": ("nexthire.in", "nexthire.co", "mynexthire.com"), "auth_names": (), "group": "batch2"},
+    {"key": "apna", "label": "Apna Jobs", "login_url": "https://apna.co/login", "domains": ("apna.co",), "auth_names": (), "group": "batch2"},
+    {"key": "glassdoor", "label": "Glassdoor India", "login_url": "https://www.glassdoor.co.in/profile/login_input.htm", "domains": ("glassdoor.co.in", "glassdoor.com"), "auth_names": (), "group": "batch2"},
     {"key": "workindia", "label": "WorkIndia", "login_url": "https://www.workindia.in/login/", "domains": ("workindia.in",), "auth_names": (), "group": "batch2"},
     {"key": "shine", "label": "Shine.com", "login_url": "https://www.shine.com/myshine/login/", "domains": ("shine.com",), "auth_names": (), "group": "batch2"},
-    {"key": "instahyre", "label": "Instahyre", "login_url": "https://www.instahyre.com/login/", "domains": ("instahyre.com",), "auth_names": (), "group": "batch2"},
-    {"key": "cutshort", "label": "Cutshort", "login_url": "https://cutshort.io/login", "domains": ("cutshort.io",), "auth_names": (), "group": "batch2"},
-    {"key": "foundit", "label": "Foundit (Monster)", "login_url": "https://www.foundit.in/rio/login", "domains": ("foundit.in",), "auth_names": (), "group": "batch2"},
-    {"key": "timesjobs", "label": "TimesJobs", "login_url": "https://www.timesjobs.com/candidate/login.html", "domains": ("timesjobs.com",), "auth_names": (), "group": "batch2"},
-    {"key": "indeed", "label": "Indeed India", "login_url": "https://secure.indeed.com/auth", "domains": ("indeed.com",), "auth_names": (), "group": "batch3"},
+    # Batch 3 (5 Remote/Startup/IT Platforms)
+    {"key": "uplers", "label": "Uplers", "login_url": "https://platform.uplers.com/", "domains": ("uplers.com",), "auth_names": (), "group": "batch3"},
+    {"key": "snaphunt", "label": "Snaphunt", "login_url": "https://snaphunt.com/jobseekers", "domains": ("snaphunt.com",), "auth_names": (), "group": "batch3"},
+    {"key": "foundit", "label": "Foundit (Monster)", "login_url": "https://www.foundit.in/rio/login", "domains": ("foundit.in",), "auth_names": (), "group": "batch3"},
+    {"key": "timesjobs", "label": "TimesJobs", "login_url": "https://www.timesjobs.com/candidate/login.html", "domains": ("timesjobs.com",), "auth_names": (), "group": "batch3"},
     {"key": "wellfound", "label": "Wellfound", "login_url": "https://wellfound.com/login", "domains": ("wellfound.com",), "auth_names": (), "group": "batch3"},
-    {"key": "weekday", "label": "Weekday", "login_url": "https://jobs.weekday.works/", "domains": ("weekday.works",), "auth_names": (), "group": "batch3"},
-    {"key": "naukrigulf", "label": "NaukriGulf", "login_url": "https://www.naukrigulf.com/jobseeker/login", "domains": ("naukrigulf.com",), "auth_names": (), "group": "batch3"},
-    {"key": "gulftalent", "label": "GulfTalent", "login_url": "https://www.gulftalent.com/candidates/login", "domains": ("gulftalent.com",), "auth_names": (), "group": "batch3"},
-    {"key": "instagram", "label": "Instagram Jobs", "login_url": "https://www.instagram.com/accounts/login/", "domains": ("instagram.com",), "auth_names": ("sessionid", "ds_user_id"), "group": "batch3"},
+    # Batch 4 (5 Global, Gulf & Instagram)
+    {"key": "indeed", "label": "Indeed India", "login_url": "https://secure.indeed.com/auth", "domains": ("indeed.com",), "auth_names": (), "group": "batch4"},
+    {"key": "weekday", "label": "Weekday", "login_url": "https://jobs.weekday.works/", "domains": ("weekday.works",), "auth_names": (), "group": "batch4"},
+    {"key": "naukrigulf", "label": "NaukriGulf", "login_url": "https://www.naukrigulf.com/jobseeker/login", "domains": ("naukrigulf.com",), "auth_names": (), "group": "batch4"},
+    {"key": "gulftalent", "label": "GulfTalent", "login_url": "https://www.gulftalent.com/candidates/login", "domains": ("gulftalent.com",), "auth_names": (), "group": "batch4"},
+    {"key": "instagram", "label": "Instagram Jobs", "login_url": "https://www.instagram.com/accounts/login/", "domains": ("instagram.com",), "auth_names": ("sessionid", "ds_user_id"), "group": "batch4"},
 ]
 
 _ANALYTICS_COOKIE_PREFIXES = ("_ga", "_gid", "_gat", "_fbp", "_gcl", "__utma", "__utmb", "__utmc", "__utmz")
