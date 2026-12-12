@@ -351,6 +351,41 @@ class BrowserWorker:
             raise RuntimeError("Open Browser & Log In first (or click Resume if login tab is open), then export.")
         return base64.b64encode(state_file.read_bytes()).decode("ascii")
 
+    def import_storage_state_b64(self, session_b64: str) -> int:
+        """Import base64 Playwright storage_state JSON into persistent profile & cloud_session.json."""
+        raw = base64.b64decode(session_b64.strip())
+        payload = json.loads(raw.decode("utf-8"))
+        cookies = payload.get("cookies") or []
+        if not isinstance(cookies, list) or not cookies:
+            raise ValueError("No cookies found inside session data.")
+
+        state_file = DATA_DIR / "cloud_session.json"
+        state_file.write_bytes(raw)
+
+        # If browser worker is idle, apply cookies immediately into persistent browser_profile
+        with self._lock:
+            busy = self.status["state"] in ("running", "waiting_human")
+        if not busy:
+            done_evt = threading.Event()
+
+            def _do_import(page: Page, _worker: "BrowserWorker") -> dict[str, Any]:
+                try:
+                    page.context.add_cookies(cookies)
+                    page.context.storage_state(path=str(state_file))
+                    return {"imported": len(cookies)}
+                finally:
+                    done_evt.set()
+
+            if self.submit("Import Cloud Session", _do_import):
+                done_evt.wait(timeout=20.0)
+        elif self._context is not None:
+            try:
+                # Best effort when waiting_human on login session
+                self._context.add_cookies(cookies)
+            except Exception:
+                pass
+        return len(cookies)
+
     def _ensure_browser(self) -> Page:
         if self._context is not None and self._page is not None:
             try:

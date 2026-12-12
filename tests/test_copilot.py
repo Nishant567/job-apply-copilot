@@ -525,6 +525,19 @@ class CopilotTests(unittest.TestCase):
             self.assertTrue(res["ok"])
             self.assertEqual(res["added_tabs"], 1)
             self.assertEqual(worker.merged[0][0], "Hirist.tech")
+
+            # Also verify POST /api/cloud/import-session route
+            worker.import_storage_state_b64 = lambda b64: 4
+            req_imp = Request(
+                f"http://127.0.0.1:{port}/api/cloud/import-session",
+                data=json.dumps({"session_b64": "ZmFrZQ=="}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with _open(req_imp) as resp:
+                imp_res = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(imp_res["ok"])
+            self.assertEqual(imp_res["imported_cookies"], 4)
         finally:
             server.shutdown()
             server.server_close()

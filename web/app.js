@@ -720,6 +720,24 @@ function setupActions() {
     }
   });
 
+  document.getElementById("btn-import-cloud-session")?.addEventListener("click", () => {
+    document.getElementById("dlg-import-session").showModal();
+  });
+
+  document.getElementById("form-import-session")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const b64 = document.getElementById("inp-import-session-b64").value.trim();
+    try {
+      const res = await apiPost("/api/cloud/import-session", { session_b64: b64 });
+      document.getElementById("dlg-import-session").close();
+      document.getElementById("inp-import-session-b64").value = "";
+      showToast(`Imported ${res.imported_cookies} saved session cookie(s)!`);
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
   document.getElementById("btn-copy-cloud-session")?.addEventListener("click", async () => {
     const box = document.getElementById("inp-cloud-session-b64");
     box.select();

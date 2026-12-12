@@ -275,6 +275,11 @@ def create_handler(state: AppState):
                             pass
                         worker.set_progress(idx, len(urls), f"Opened {idx}/{len(urls)} tabs")
 
+                    try:
+                        page.bring_to_front()
+                    except Exception:
+                        pass
+
                     worker.wait_for_human(
                         f"Opened {labels} in Chrome. Log in to those portals (1-time setup — stays saved!), then click Resume."
                     )
@@ -295,6 +300,16 @@ def create_handler(state: AppState):
                     return self._send_json({"ok": True, "session_b64": b64})
                 except Exception as exc:
                     return self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+
+            if path == "/api/cloud/import-session":
+                b64 = (data.get("session_b64") or "").strip()
+                if not b64:
+                    return self._send_json({"ok": False, "error": "Please paste your CLOUD_SESSION_B64 text."}, HTTPStatus.BAD_REQUEST)
+                try:
+                    imported = state.worker.import_storage_state_b64(b64)
+                    return self._send_json({"ok": True, "imported_cookies": imported, "login_statuses": get_saved_portal_logins()})
+                except Exception as exc:
+                    return self._send_json({"ok": False, "error": f"Invalid session data: {exc}"}, HTTPStatus.BAD_REQUEST)
 
             if path == "/api/browser/resume":
                 state.worker.resume_from_human()

@@ -477,6 +477,7 @@
 
             <div class="form-actions btn-row">
               <button type="button" id="btn-export-cloud-session" class="btn btn-secondary">Export Cloud Session</button>
+              <button type="button" id="btn-import-cloud-session" class="btn btn-secondary">Import Cloud Session</button>
               <button type="submit" class="btn btn-primary">Save Profile &amp; Limits</button>
             </div>
           </form>
@@ -645,6 +646,21 @@
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" id="btn-copy-cloud-session">Copy Text</button>
         <button type="button" class="btn btn-primary" data-close-dialog="dlg-cloud-session">Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-import-session" class="modal">
+    <form id="form-import-session" method="dialog">
+      <h3>Import Browser Session (Sync PC Logins to Cloud)</h3>
+      <p class="muted">Paste your copied <code>CLOUD_SESSION_B64</code> text from your laptop browser to transfer all saved portal logins here in 1 click.</p>
+      <div class="field">
+        <label for="inp-import-session-b64">CLOUD_SESSION_B64 Value</label>
+        <textarea id="inp-import-session-b64" rows="6" required placeholder="Paste CLOUD_SESSION_B64 base64 string here..."></textarea>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" data-close-dialog="dlg-import-session">Cancel</button>
+        <button type="submit" class="btn btn-primary">Import &amp; Save Logins</button>
       </div>
     </form>
   </dialog>
