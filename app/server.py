@@ -243,17 +243,21 @@ def create_handler(state: AppState):
             if path == "/api/browser/login":
                 platform = (data.get("platform") or "batch1").strip().lower()
                 target_map = {t["key"]: t for t in LOGIN_PORTAL_TARGETS}
+                if platform in target_map:
+                    chosen = [target_map[platform]]
+                elif platform in ("batch1", "priority", "core"):
+                    chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == "batch1"]
+                elif platform in ("batch2", "batch3", "batch4"):
+                    chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == platform]
+                else:
+                    chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] in ("batch1", "batch2")]
+
+                tab_pairs = [(t["label"], t["login_url"]) for t in chosen]
+                add_fn = getattr(state.worker, "add_login_tabs_if_active", None)
+                if callable(add_fn) and add_fn(tab_pairs):
+                    return self._send_json({"ok": True, "added_tabs": len(tab_pairs)})
 
                 def _open_login_tabs(page, worker):
-                    if platform in target_map:
-                        chosen = [target_map[platform]]
-                    elif platform in ("batch1", "priority", "core"):
-                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == "batch1"]
-                    elif platform in ("batch2", "batch3", "batch4"):
-                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == platform]
-                    else:
-                        chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] in ("batch1", "batch2")]
-
                     urls = [t["login_url"] for t in chosen]
                     labels = ", ".join(t["label"] for t in chosen)
                     worker.set_progress(0, len(urls), f"Opening login tab(s): {labels}...")
@@ -281,7 +285,7 @@ def create_handler(state: AppState):
 
                 accepted = state.worker.submit("Account Login Session", _open_login_tabs)
                 if not accepted:
-                    return self._send_json({"ok": False, "error": "Another browser task is already active."}, HTTPStatus.CONFLICT)
+                    return self._send_json({"ok": False, "error": "Another browser task is already active. Click Resume or Stop at the top first."}, HTTPStatus.CONFLICT)
                 return self._send_json({"ok": True})
 
             if path == "/api/cloud/export-session":

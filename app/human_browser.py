@@ -205,6 +205,7 @@ class BrowserWorker:
         self._thread = threading.Thread(target=self._run_loop, name="BrowserWorker", daemon=True)
         self._lock = threading.Lock()
         self._resume_event = threading.Event()
+        self._pending_login_tabs: queue.Queue[tuple[str, str]] = queue.Queue()
         self._stop_requested = False
 
         self.status: dict[str, Any] = {
@@ -246,11 +247,58 @@ class BrowserWorker:
         self._set_status(state="running", human_prompt="", message="Resuming after human check...")
         self._resume_event.set()
 
+    def add_login_tabs_if_active(self, items: list[tuple[str, str]]) -> bool:
+        """Queue additional portal login tabs into an already-open Account Login Session."""
+        with self._lock:
+            is_login_wait = (
+                self.status.get("state") == "waiting_human"
+                and self.status.get("current_task") == "Account Login Session"
+            )
+            if not is_login_wait:
+                return False
+            labels = ", ".join(lbl for lbl, _ in items)
+            self.status["message"] = f"Adding login tab(s): {labels}..."
+            self.status["human_prompt"] = (
+                f"Opened {labels} in Chrome. Sign in to any portals you want, then click Resume (or close Chrome when done)."
+            )
+        for item in items:
+            self._pending_login_tabs.put(item)
+        return True
+
     def wait_for_human(self, prompt: str) -> bool:
-        """Pause worker safely until user clicks Resume or Stop in the dashboard."""
+        """Pause worker safely until user clicks Resume/Stop or closes Chrome, opening extra login tabs if queued."""
         self._resume_event.clear()
         self._set_status(state="waiting_human", human_prompt=prompt, message=prompt)
-        self._resume_event.wait()
+        last_sync = 0.0
+        while not self._resume_event.wait(timeout=0.4):
+            # Drain any newly requested login tabs into the same open browser window
+            opened_any = False
+            while not self._pending_login_tabs.empty():
+                try:
+                    label, url = self._pending_login_tabs.get_nowait()
+                except queue.Empty:
+                    break
+                if self._context is not None:
+                    try:
+                        extra_page = self._context.new_page()
+                        extra_page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                        opened_any = True
+                    except Exception:
+                        pass
+
+            # Auto-sync session cookies periodically & detect if user closed Chrome manually
+            now_m = time.monotonic()
+            if self._context is not None and (opened_any or now_m - last_sync >= 4.0):
+                last_sync = now_m
+                try:
+                    pages = self._context.pages
+                    if not pages:
+                        # User closed all Chrome windows -> save and complete cleanly
+                        break
+                    self._context.storage_state(path=str(DATA_DIR / "cloud_session.json"))
+                except Exception:
+                    # Context closed by user
+                    break
         return not self._stop_requested
 
     def submit(self, task_name: str, fn: Callable[[Page, "BrowserWorker"], Any]) -> bool:

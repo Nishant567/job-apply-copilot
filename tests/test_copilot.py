@@ -497,6 +497,38 @@ class CopilotTests(unittest.TestCase):
         self.assertFalse(by_key["indeed"]["logged_in"])
         self.assertFalse(by_key["instagram"]["logged_in"])
 
+    def test_login_session_allows_adding_more_tabs_without_conflict(self) -> None:
+        class MergeFakeWorker(FakeWorker):
+            def __init__(self) -> None:
+                super().__init__()
+                self.merged: list[tuple[str, str]] = []
+
+            def add_login_tabs_if_active(self, items: list[tuple[str, str]]) -> bool:
+                self.merged.extend(items)
+                return True
+
+        worker = MergeFakeWorker()
+        state = AppState(db=self.db, worker=worker)
+        server = run_server(host="127.0.0.1", port=0, state=state)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            req = Request(
+                f"http://127.0.0.1:{port}/api/browser/login",
+                data=json.dumps({"platform": "hirist"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with _open(req) as resp:
+                res = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["added_tabs"], 1)
+            self.assertEqual(worker.merged[0][0], "Hirist.tech")
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
