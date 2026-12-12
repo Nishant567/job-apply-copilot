@@ -437,6 +437,8 @@ def run_daily_cloud_cycle(
         "harvest_report": {
             "found_emails": harvest_report.get("found_emails", 0),
             "found_phones": harvest_report.get("found_phones", 0),
+            "search_hits": harvest_report.get("search_hits", 0),
+            "pages_fetched": harvest_report.get("pages_fetched", 0),
             "by_source": harvest_report.get("by_source", {}),
         },
         "portal_report": portal_report,

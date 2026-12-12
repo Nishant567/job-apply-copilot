@@ -47,19 +47,15 @@ _USER_AGENT = (
 )
 
 
-def _core_tech_clause(profile: dict[str, Any]) -> str:
-    """Build a concise OR keyword clause for search dorks without breaking C#/.NET."""
-    role = (profile.get("target_role") or "ASP.NET Core Developer").split("/")[0].strip()
-    skills = parse_skills(profile.get("tech_stack", ""))[:3]
-    terms: list[str] = []
-    for raw in [role] + skills:
-        clean = raw.replace('"', "").strip()
-        if clean and clean.lower() not in {t.lower() for t in terms}:
-            terms.append(clean)
-    if any("net" in t.lower() or "c#" in t.lower() for t in terms):
-        return '(".net" OR "asp.net" OR "c#" OR "dotnet developer")'
-    quoted = " OR ".join(f'"{t}"' for t in terms[:3])
-    return f"({quoted})" if quoted else '("software developer")'
+def _core_tech_keyword(profile: dict[str, Any]) -> str:
+    """Pick a concise primary tech keyword phrase that works cleanly on all search engines."""
+    role = (profile.get("target_role") or "dotnet developer").lower()
+    stack = (profile.get("tech_stack") or "").lower()
+    if any(k in f"{role} {stack}" for k in (".net", "asp.net", "dotnet", "c#")):
+        return ".net c# developer"
+    skills = parse_skills(profile.get("tech_stack", ""))[:2]
+    clean_role = (profile.get("target_role") or "software developer").split("/")[0].strip()
+    return " ".join([clean_role] + skills).strip() or "software developer"
 
 
 def build_harvest_queries(
@@ -67,31 +63,44 @@ def build_harvest_queries(
     sources: list[str] | None = None,
     custom_query: str = "",
 ) -> list[tuple[str, str]]:
-    """Build targeted Google/Web search queries for posts & HR contact details."""
+    """Build clean, high-recall Google/Web search queries for posts & HR contact details."""
     targets = [s for s in (sources or HARVEST_SOURCES) if s in SOURCE_LABELS]
     if not targets:
         targets = list(HARVEST_SOURCES)
 
-    tech_clause = f'("{custom_query.strip()}")' if custom_query.strip() else _core_tech_clause(profile)
-    contact_clause = '("@gmail.com" OR "hr@" OR "careers@" OR "send resume" OR "share cv")'
+    tech_kw = custom_query.strip() or _core_tech_keyword(profile)
     loc = (parse_skills(profile.get("preferred_locations", "")) or ["India"])[0]
 
-    query_templates = {
-        "nexthire": f'(site:nexthire.in OR site:nexthire.co OR site:mynexthire.com OR "nexthire") {tech_clause} {contact_clause}',
-        "hirist": f'site:hirist.tech {tech_clause} ("hiring" OR "@gmail.com" OR "hr@" OR "careers@")',
-        "apna": f'site:apna.co {tech_clause} ("hiring" OR "@gmail.com" OR "hr@" OR "call")',
-        "glassdoor": f'(site:glassdoor.co.in OR site:glassdoor.com) {tech_clause} "{loc}" ("@gmail.com" OR "hr@" OR "careers@")',
-        "linkedin": f'site:linkedin.com/posts ("hiring" OR "vacancy" OR "opening") {tech_clause} {contact_clause}',
-        "instagram": f'(site:instagram.com/p/ OR site:instagram.com/reel/ OR site:instagram.com/tv/) ("hiring" OR "vacancy" OR "job alert") {tech_clause} ("@gmail.com" OR "hr@" OR "email" OR "resume")',
+    query_templates: dict[str, list[str]] = {
+        "nexthire": [
+            f'site:nexthire.in OR site:nexthire.co OR site:mynexthire.com {tech_kw}',
+            f'"nexthire" hiring {tech_kw} gmail.com',
+        ],
+        "hirist": [
+            f'site:hirist.tech {tech_kw} {loc}',
+            f'site:hirist.tech .net OR c# hiring gmail.com',
+        ],
+        "apna": [
+            f'site:apna.co {tech_kw} {loc}',
+            f'site:apna.co software developer hiring',
+        ],
+        "glassdoor": [
+            f'site:glassdoor.co.in {tech_kw} {loc}',
+            f'site:glassdoor.co.in hiring .net developer gmail.com',
+        ],
+        "linkedin": [
+            f'site:linkedin.com/posts hiring {tech_kw} gmail.com',
+            f'site:linkedin.com/posts "send resume" OR "share cv" .net OR developer',
+        ],
+        "instagram": [
+            f'site:instagram.com/p/ hiring developer gmail.com',
+            f'site:instagram.com/reel/ hiring developer OR it jobs gmail.com',
+        ],
     }
-    queries: list[tuple[str, str]] = [(src, query_templates[src]) for src in targets]
-    if "instagram" in targets:
-        queries.append(
-            (
-                "instagram",
-                f'site:instagram.com/reel ("hiring" OR "developer jobs" OR "it jobs" OR "walkin") ("gmail.com" OR "hr@" OR "careers@")',
-            )
-        )
+    queries: list[tuple[str, str]] = []
+    for src in targets:
+        for q in query_templates.get(src, []):
+            queries.append((src, q))
     return queries
 
 
@@ -167,6 +176,11 @@ def extract_post_metadata_and_contacts(html: str, url: str = "") -> dict[str, An
             if addr:
                 mailto_emails.append(addr)
 
+    # Extract Next.js SSR JSON payloads (used by Apna, Hirist, etc.)
+    next_data = soup.find("script", id="__NEXT_DATA__")
+    if next_data and (next_data.string or next_data.get_text()):
+        snippets.append((next_data.string or next_data.get_text())[:4000])
+
     # Extract embedded JSON captions often present in Instagram/LinkedIn SSR payloads
     for caption_match in re.findall(r'"caption"\s*:\s*"([^"]{10,800})"', html):
         snippets.append(caption_match.replace("\\n", " "))
@@ -199,11 +213,40 @@ def _http_get_text(url: str, timeout: int = 12) -> str:
         url,
         headers={
             "User-Agent": _USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
+            "Accept-Encoding": "identity",
         },
     )
     with urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="ignore")
+
+
+def _search_duckduckgo_lite(query: str, max_results: int = 10) -> list[dict[str, str]]:
+    """Fetch public web search results via DuckDuckGo Lite endpoint."""
+    lite_url = f"https://lite.duckduckgo.com/lite/?q={quote_plus(query)}"
+    try:
+        html = _http_get_text(lite_url, timeout=12)
+    except Exception:
+        return []
+    soup = BeautifulSoup(html, "html.parser")
+    results: list[dict[str, str]] = []
+    for a in soup.select("a.result-link")[:max_results]:
+        href = (a.get("href") or "").strip()
+        if "uddg=" in href:
+            qs = parse_qs(urlparse(href).query)
+            if qs.get("uddg"):
+                href = unquote(qs["uddg"][0])
+        if not href.startswith("http"):
+            continue
+        row = a.find_parent("tr")
+        snip = ""
+        if row:
+            nxt = row.find_next_sibling("tr")
+            if nxt:
+                snip = nxt.get_text(" ", strip=True)
+        results.append({"title": a.get_text(" ", strip=True), "url": href, "snippet": snip})
+    return results
 
 
 def _search_bing_rss(query: str, max_results: int = 10) -> list[dict[str, str]]:
@@ -338,6 +381,8 @@ def harvest_public_web_contacts(
     total_emails: list[str] = []
     total_phones: list[str] = []
     per_source_emails: dict[str, int] = {}
+    search_hits = 0
+    pages_fetched = 0
     seen_urls: set[str] = set()
 
     for source, query in queries:
@@ -345,6 +390,9 @@ def harvest_public_web_contacts(
         results = _search_bing_rss(query, max_results=max_results_per_query)
         if len(results) < 3:
             results.extend(_search_duckduckgo_html(query, max_results=max_results_per_query))
+        if len(results) < 3:
+            results.extend(_search_duckduckgo_lite(query, max_results=max_results_per_query))
+        search_hits += len(results)
 
         for item in results:
             url = item["url"]
@@ -362,6 +410,7 @@ def harvest_public_web_contacts(
             if fetch_pages and (not emails or source in ("instagram", "linkedin", "hirist", "apna", "nexthire")):
                 try:
                     html = _http_get_text(url, timeout=10)
+                    pages_fetched += 1
                     meta = extract_post_metadata_and_contacts(html, url)
                     combined_text = f"{combined_text}\n{meta['text']}"
                     page_title = meta["title"] or page_title
@@ -391,12 +440,14 @@ def harvest_public_web_contacts(
         "harvester",
         "Web & social post harvest",
         "success",
-        f"Extracted {len(total_emails)} email(s) & {len(total_phones)} phone(s) across {', '.join(per_source_emails.keys())}",
+        f"Hits={search_hits}, Pages={pages_fetched}, Emails={len(total_emails)}, Phones={len(total_phones)}",
     )
     return {
         "found_emails": len(total_emails),
         "found_phones": len(total_phones),
         "by_source": per_source_emails,
+        "search_hits": search_hits,
+        "pages_fetched": pages_fetched,
         "emails": total_emails,
         "phones": total_phones,
     }
