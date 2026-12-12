@@ -199,19 +199,20 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
 
 
 def _clean_search_terms(profile: dict[str, Any]) -> tuple[str, str]:
-    """Normalize role and tech stack (e.g. C# -> csharp, .NET -> dotnet) without duplicates."""
+    """Build clean human search query and URL slug without breaking ASP.NET or C#."""
     role = (profile.get("target_role") or "ASP.NET Core Developer").split("/")[0].strip()
-    skills = parse_skills(profile.get("tech_stack", ""))[:3]
-    raw_words = f"{role} {' '.join(skills)}".replace("C#", "CSharp").replace("c#", "csharp").replace(".NET", "dotnet").replace(".net", "dotnet")
-    seen: set[str] = set()
-    clean_tokens: list[str] = []
-    for tok in re.split(r"[^A-Za-z0-9]+", raw_words):
+    skills = parse_skills(profile.get("tech_stack", ""))[:2]
+    query_tokens: list[str] = []
+    seen_q: set[str] = set()
+    for tok in f"{role} {' '.join(skills)}".split():
         low = tok.lower()
-        if tok and low not in seen:
-            seen.add(low)
-            clean_tokens.append(tok)
-    query = " ".join(clean_tokens[:5]) or "dotnet developer"
-    slug = "-".join(t.lower() for t in clean_tokens[:4]) or "dotnet-developer"
+        if low not in seen_q:
+            seen_q.add(low)
+            query_tokens.append(tok)
+    query = " ".join(query_tokens[:5]) or "ASP.NET Core Developer"
+
+    slug_raw = query.replace("C#", "csharp").replace("c#", "csharp").replace(".NET", "dotnet").replace(".net", "dotnet")
+    slug = re.sub(r"[^a-z0-9]+", "-", slug_raw.lower()).strip("-") or "dotnet-developer"
     return query, slug
 
 
@@ -248,6 +249,7 @@ def search_platform_jobs(
     db: Database,
     platform_key: str,
     max_jobs: int = 12,
+    skip_on_gate: bool = False,
 ) -> dict[str, Any]:
     """Search a single job portal, score matches, and queue any HR emails."""
     if platform_key == "naukri":
@@ -271,6 +273,11 @@ def search_platform_jobs(
 
     gate = detect_human_gate(page)
     if gate:
+        if skip_on_gate:
+            msg = f"{spec.label} requested verification — skipped automatically"
+            db.log_activity(platform_key, f"{spec.label} skipped", "warn", gate)
+            worker.set_progress(0, max_jobs, msg)
+            return {"found": 0, "skipped": True, "error": msg}
         if not worker.wait_for_human(f"{spec.label} check needed: {gate}"):
             return {"stopped": True, "found": 0}
 
@@ -365,13 +372,18 @@ def search_all_platforms(
     platforms: list[str] | None = None,
     max_per_platform: int = 10,
 ) -> dict[str, Any]:
-    """Scan all configured job portals sequentially within human pacing."""
-    targets = platforms or list(PLATFORM_DAILY_LIMITS.keys())
+    """Scan all configured job portals sequentially, skipping any blocked by CAPTCHA/Cloudflare."""
+    default_order = [
+        "naukri", "hirist", "workindia", "shine", "instahyre",
+        "cutshort", "foundit", "timesjobs", "apna", "naukrigulf",
+        "gulftalent", "wellfound", "weekday", "indeed", "glassdoor",
+    ]
+    targets = platforms or [k for k in default_order if k in PLATFORM_DAILY_LIMITS]
     summary: dict[str, int] = {}
     for key in targets:
         if worker.should_stop():
             break
-        res = search_platform_jobs(page, worker, db, key, max_jobs=max_per_platform)
+        res = search_platform_jobs(page, worker, db, key, max_jobs=max_per_platform, skip_on_gate=True)
         summary[key] = int(res.get("found") or 0)
         if not worker.should_stop():
             human_delay(1.5, 3.0)

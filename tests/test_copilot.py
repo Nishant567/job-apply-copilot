@@ -388,9 +388,11 @@ class CopilotTests(unittest.TestCase):
         from unittest.mock import MagicMock
         from app.platforms_engine import build_platform_search_url, search_all_platforms
 
-        # Clean slug normalization check (C# -> CSharp, .NET -> dotnet)
-        hirist_url = build_platform_search_url("hirist", self.profile)
-        self.assertNotIn("-c-", hirist_url)
+        # Clean query/slug normalization check ("ASP.NET Core" stays intact, slug uses asp-dotnet)
+        dotnet_profile = {"target_role": "ASP.NET Core Developer", "tech_stack": "C#, .NET 8"}
+        indeed_url = build_platform_search_url("indeed", dotnet_profile)
+        self.assertIn("ASP.NET", indeed_url)
+        self.assertNotIn("ASPdotnet", indeed_url)
 
         mock_page = MagicMock()
         mock_page.goto.side_effect = TimeoutError("Simulated portal timeout")
