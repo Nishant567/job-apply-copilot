@@ -1,0 +1,532 @@
+"""Multi-source post & HR contact harvester across NextHire, Hirist, Apna, Glassdoor, LinkedIn & Google/Instagram."""
+
+from __future__ import annotations
+
+import json
+import re
+import xml.etree.ElementTree as ET
+from html import unescape
+from typing import Any
+from urllib.parse import parse_qs, quote_plus, unquote, urlparse
+from urllib.request import Request, urlopen
+
+from bs4 import BeautifulSoup
+from playwright.sync_api import Page
+
+from .db import Database
+from .human_browser import BrowserWorker, detect_human_gate, human_delay, human_scroll
+from .personalizer import (
+    compose_human_email,
+    compute_job_match,
+    extract_hr_emails,
+    extract_hr_phones,
+    parse_skills,
+)
+
+HARVEST_SOURCES: tuple[str, ...] = (
+    "nexthire",
+    "hirist",
+    "apna",
+    "glassdoor",
+    "linkedin",
+    "instagram",
+)
+
+SOURCE_LABELS: dict[str, str] = {
+    "nexthire": "NextHire",
+    "hirist": "Hirist.tech",
+    "apna": "Apna Jobs",
+    "glassdoor": "Glassdoor India",
+    "linkedin": "LinkedIn Post",
+    "instagram": "Instagram Post / Reel",
+}
+
+_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+)
+
+
+def _core_tech_clause(profile: dict[str, Any]) -> str:
+    """Build a concise OR keyword clause for search dorks without breaking C#/.NET."""
+    role = (profile.get("target_role") or "ASP.NET Core Developer").split("/")[0].strip()
+    skills = parse_skills(profile.get("tech_stack", ""))[:3]
+    terms: list[str] = []
+    for raw in [role] + skills:
+        clean = raw.replace('"', "").strip()
+        if clean and clean.lower() not in {t.lower() for t in terms}:
+            terms.append(clean)
+    if any("net" in t.lower() or "c#" in t.lower() for t in terms):
+        return '(".net" OR "asp.net" OR "c#" OR "dotnet developer")'
+    quoted = " OR ".join(f'"{t}"' for t in terms[:3])
+    return f"({quoted})" if quoted else '("software developer")'
+
+
+def build_harvest_queries(
+    profile: dict[str, Any],
+    sources: list[str] | None = None,
+    custom_query: str = "",
+) -> list[tuple[str, str]]:
+    """Build targeted Google/Web search queries for posts & HR contact details."""
+    targets = [s for s in (sources or HARVEST_SOURCES) if s in SOURCE_LABELS]
+    if not targets:
+        targets = list(HARVEST_SOURCES)
+
+    tech_clause = f'("{custom_query.strip()}")' if custom_query.strip() else _core_tech_clause(profile)
+    contact_clause = '("@gmail.com" OR "hr@" OR "careers@" OR "send resume" OR "share cv")'
+    loc = (parse_skills(profile.get("preferred_locations", "")) or ["India"])[0]
+
+    query_templates = {
+        "nexthire": f'(site:nexthire.in OR site:nexthire.co OR site:mynexthire.com OR "nexthire") {tech_clause} {contact_clause}',
+        "hirist": f'site:hirist.tech {tech_clause} ("hiring" OR "@gmail.com" OR "hr@" OR "careers@")',
+        "apna": f'site:apna.co {tech_clause} ("hiring" OR "@gmail.com" OR "hr@" OR "call")',
+        "glassdoor": f'(site:glassdoor.co.in OR site:glassdoor.com) {tech_clause} "{loc}" ("@gmail.com" OR "hr@" OR "careers@")',
+        "linkedin": f'site:linkedin.com/posts ("hiring" OR "vacancy" OR "opening") {tech_clause} {contact_clause}',
+        "instagram": f'(site:instagram.com/p/ OR site:instagram.com/reel/ OR site:instagram.com/tv/) ("hiring" OR "vacancy" OR "job alert") {tech_clause} ("@gmail.com" OR "hr@" OR "email" OR "resume")',
+    }
+    queries: list[tuple[str, str]] = [(src, query_templates[src]) for src in targets]
+    if "instagram" in targets:
+        queries.append(
+            (
+                "instagram",
+                f'site:instagram.com/reel ("hiring" OR "developer jobs" OR "it jobs" OR "walkin") ("gmail.com" OR "hr@" OR "careers@")',
+            )
+        )
+    return queries
+
+
+def build_google_search_url(query: str, recent_month: bool = True) -> str:
+    """Build a Google Search URL with optional past-month recency filter."""
+    url = f"https://www.google.com/search?q={quote_plus(query)}&num=12"
+    if recent_month:
+        url += "&tbs=qdr:m"
+    return url
+
+
+def _is_relevant_tech_post(profile: dict[str, Any], text: str, title: str = "") -> bool:
+    """Filter out unrelated spam posts while keeping software/developer/HR posts."""
+    combined = f"{title} {text}".lower()
+    if any(
+        kw in combined
+        for kw in (".net", "dotnet", "asp.net", "c#", "software developer", "software engineer", "backend", "full stack", "fullstack", "web api", "sql server", "developer")
+    ):
+        return True
+    score, matched, _ = compute_job_match(profile, title or "Developer", "", text)
+    return score >= 45 or len(matched) >= 2
+
+
+def extract_post_metadata_and_contacts(html: str, url: str = "") -> dict[str, Any]:
+    """Extract post title, caption/description (including Instagram og:description & JSON-LD), emails & phones."""
+    if not html:
+        return {"title": "", "company": "", "text": "", "emails": [], "phones": []}
+
+    soup = BeautifulSoup(html, "html.parser")
+    snippets: list[str] = []
+
+    title = (soup.title.get_text(" ", strip=True) if soup.title else "").strip()
+    og_title = soup.find("meta", property="og:title")
+    if og_title and og_title.get("content"):
+        title = title or str(og_title["content"]).strip()
+        snippets.append(str(og_title["content"]).strip())
+
+    for attr_key, attr_val in (
+        ("property", "og:description"),
+        ("name", "description"),
+        ("name", "twitter:description"),
+    ):
+        tag = soup.find("meta", attrs={attr_key: attr_val})
+        if tag and tag.get("content"):
+            snippets.append(unescape(str(tag["content"]).strip()))
+
+    company = ""
+    for script in soup.find_all("script", type="application/ld+json"):
+        raw_json = (script.string or script.get_text() or "").strip()
+        if not raw_json:
+            continue
+        try:
+            payload = json.loads(raw_json)
+            items = payload if isinstance(payload, list) else [payload]
+            for obj in items:
+                if not isinstance(obj, dict):
+                    continue
+                if obj.get("description"):
+                    snippets.append(BeautifulSoup(str(obj["description"]), "html.parser").get_text(" ", strip=True))
+                org = obj.get("hiringOrganization")
+                if isinstance(org, dict) and org.get("name") and not company:
+                    company = str(org["name"]).strip()
+                if obj.get("title") and not title:
+                    title = str(obj["title"]).strip()
+        except Exception:
+            continue
+
+    mailto_emails: list[str] = []
+    for a in soup.find_all("a", href=True):
+        href = str(a["href"])
+        if href.lower().startswith("mailto:"):
+            addr = href.split(":", 1)[1].split("?", 1)[0].strip()
+            if addr:
+                mailto_emails.append(addr)
+
+    # Extract embedded JSON captions often present in Instagram/LinkedIn SSR payloads
+    for caption_match in re.findall(r'"caption"\s*:\s*"([^"]{10,800})"', html):
+        snippets.append(caption_match.replace("\\n", " "))
+
+    body_text = soup.get_text(" ", strip=True)[:5000]
+    combined_text = "\n".join(snippets + mailto_emails + [body_text]).strip()
+
+    emails = extract_hr_emails(combined_text)
+    phones = extract_hr_phones(combined_text)
+
+    if not company:
+        ig_author = re.search(r"instagram\.com/([A-Za-z0-9._]+)/", url)
+        li_author = re.search(r"linkedin\.com/(?:posts|in)/([A-Za-z0-9-]+)", url)
+        if ig_author and ig_author.group(1) not in ("p", "reel", "tv"):
+            company = f"@{ig_author.group(1)}"
+        elif li_author:
+            company = li_author.group(1).replace("-", " ").title()[:40]
+
+    return {
+        "title": title[:160],
+        "company": company[:100],
+        "text": combined_text[:3000],
+        "emails": emails,
+        "phones": phones,
+    }
+
+
+def _http_get_text(url: str, timeout: int = 12) -> str:
+    req = Request(
+        url,
+        headers={
+            "User-Agent": _USER_AGENT,
+            "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
+        },
+    )
+    with urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="ignore")
+
+
+def _search_bing_rss(query: str, max_results: int = 10) -> list[dict[str, str]]:
+    """Fetch public web search results via Bing RSS (clean XML, zero login)."""
+    rss_url = f"https://www.bing.com/search?q={quote_plus(query)}&format=rss"
+    try:
+        xml_text = _http_get_text(rss_url, timeout=12)
+        root = ET.fromstring(xml_text)
+    except Exception:
+        return []
+
+    results: list[dict[str, str]] = []
+    for item in root.findall(".//item")[:max_results]:
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        desc = (item.findtext("description") or "").strip()
+        if link.startswith("http"):
+            results.append({"title": title, "url": link, "snippet": desc})
+    return results
+
+
+def _search_duckduckgo_html(query: str, max_results: int = 10) -> list[dict[str, str]]:
+    """Fetch public web search results via DuckDuckGo HTML endpoint."""
+    ddg_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
+    try:
+        html = _http_get_text(ddg_url, timeout=12)
+    except Exception:
+        return []
+
+    soup = BeautifulSoup(html, "html.parser")
+    results: list[dict[str, str]] = []
+    for block in soup.select("div.result")[:max_results]:
+        a = block.select_one("a.result__a")
+        if not a:
+            continue
+        href = (a.get("href") or "").strip()
+        if "uddg=" in href:
+            qs = parse_qs(urlparse(href).query)
+            if qs.get("uddg"):
+                href = unquote(qs["uddg"][0])
+        if not href.startswith("http"):
+            continue
+        snip_el = block.select_one(".result__snippet")
+        results.append(
+            {
+                "title": a.get_text(" ", strip=True),
+                "url": href,
+                "snippet": snip_el.get_text(" ", strip=True) if snip_el else "",
+            }
+        )
+    return results
+
+
+def _persist_harvested_lead(
+    db: Database,
+    profile: dict[str, Any],
+    source: str,
+    title: str,
+    company: str,
+    url: str,
+    text: str,
+    emails: list[str],
+    phones: list[str],
+) -> tuple[bool, list[str], list[str]]:
+    """Store discovered job/post and queue genuine HR emails without duplicating recipients."""
+    if not emails and not phones:
+        return False, [], []
+    if not _is_relevant_tech_post(profile, text, title):
+        return False, [], []
+
+    clean_title = title.strip() or (profile.get("target_role") or "ASP.NET Core Developer").split("/")[0].strip()
+    src_label = SOURCE_LABELS.get(source, source.title())
+    score, matched, missing = compute_job_match(profile, clean_title, "", text[:2500])
+
+    job_id = db.upsert_job(
+        {
+            "source": source,
+            "title": f"{clean_title[:110]} ({src_label})" if src_label.lower() not in clean_title.lower() else clean_title[:130],
+            "company": company or src_label,
+            "matched_skills": ", ".join(matched),
+            "missing_skills": ", ".join(missing),
+            "match_score": score,
+            "job_url": url,
+            "apply_type": "gmail_email" if emails else "manual",
+            "hr_email": emails[0] if emails else "",
+            "hr_phone": phones[0] if phones else "",
+            "description": text[:2800],
+            "status": "discovered",
+        }
+    )
+
+    min_score = int(profile.get("min_naukri_match_score") or 60)
+    queued_emails: list[str] = []
+    for em in emails[:2]:
+        subj, body = compose_human_email(
+            profile,
+            recipient_name="",
+            company=company or src_label,
+            role_title=clean_title,
+            matched_skills=matched,
+            job_context=f"I came across your hiring post on {src_label} and wanted to send my resume directly.",
+        )
+        db.add_email_item(
+            {
+                "job_id": job_id,
+                "recipient_email": em,
+                "hr_phone": phones[0] if phones else "",
+                "company": company or src_label,
+                "role_title": clean_title,
+                "subject": subj,
+                "body": body,
+                "attachment_path": profile.get("resume_path", ""),
+                "status": "approved" if score >= min_score else "pending_review",
+            }
+        )
+        queued_emails.append(em)
+
+    return True, queued_emails, phones
+
+
+def harvest_public_web_contacts(
+    db: Database,
+    sources: list[str] | None = None,
+    custom_query: str = "",
+    fetch_pages: bool = True,
+    max_results_per_query: int = 8,
+) -> dict[str, Any]:
+    """Ban-proof HTTP search & contact extractor for NextHire, Hirist, Apna, Glassdoor, LinkedIn & Instagram."""
+    profile = db.get_profile()
+    queries = build_harvest_queries(profile, sources=sources, custom_query=custom_query)
+
+    total_emails: list[str] = []
+    total_phones: list[str] = []
+    per_source_emails: dict[str, int] = {}
+    seen_urls: set[str] = set()
+
+    for source, query in queries:
+        per_source_emails.setdefault(source, 0)
+        results = _search_bing_rss(query, max_results=max_results_per_query)
+        if len(results) < 3:
+            results.extend(_search_duckduckgo_html(query, max_results=max_results_per_query))
+
+        for item in results:
+            url = item["url"]
+            if url in seen_urls:
+                continue
+            seen_urls.add(url)
+
+            combined_text = f"{item['title']}\n{item['snippet']}"
+            company = ""
+            page_title = item["title"]
+
+            emails = extract_hr_emails(combined_text)
+            phones = extract_hr_phones(combined_text)
+
+            if fetch_pages and (not emails or source in ("instagram", "linkedin", "hirist", "apna", "nexthire")):
+                try:
+                    html = _http_get_text(url, timeout=10)
+                    meta = extract_post_metadata_and_contacts(html, url)
+                    combined_text = f"{combined_text}\n{meta['text']}"
+                    page_title = meta["title"] or page_title
+                    company = meta["company"] or company
+                    for em in meta["emails"]:
+                        if em not in emails:
+                            emails.append(em)
+                    for ph in meta["phones"]:
+                        if ph not in phones:
+                            phones.append(ph)
+                except Exception:
+                    pass
+
+            saved, q_emails, q_phones = _persist_harvested_lead(
+                db, profile, source, page_title, company, url, combined_text, emails, phones
+            )
+            if saved:
+                per_source_emails[source] += len(q_emails)
+                for em in q_emails:
+                    if em not in total_emails:
+                        total_emails.append(em)
+                for ph in q_phones:
+                    if ph not in total_phones:
+                        total_phones.append(ph)
+
+    db.log_activity(
+        "harvester",
+        "Web & social post harvest",
+        "success",
+        f"Extracted {len(total_emails)} email(s) & {len(total_phones)} phone(s) across {', '.join(per_source_emails.keys())}",
+    )
+    return {
+        "found_emails": len(total_emails),
+        "found_phones": len(total_phones),
+        "by_source": per_source_emails,
+        "emails": total_emails,
+        "phones": total_phones,
+    }
+
+
+def harvest_via_google_browser(
+    page: Page,
+    worker: BrowserWorker,
+    db: Database,
+    sources: list[str] | None = None,
+    custom_query: str = "",
+    max_per_source: int = 8,
+) -> dict[str, Any]:
+    """Use Chrome + Google Search to discover hiring posts/videos (Instagram, LinkedIn, NextHire, Hirist, Apna, Glassdoor)."""
+    profile = db.get_profile()
+    queries = build_harvest_queries(profile, sources=sources, custom_query=custom_query)
+
+    total_emails: list[str] = []
+    total_phones: list[str] = []
+    per_source_emails: dict[str, int] = {}
+    google_gated = False
+
+    for q_idx, (source, query) in enumerate(queries):
+        if worker.should_stop():
+            break
+        per_source_emails.setdefault(source, 0)
+        label = SOURCE_LABELS.get(source, source.title())
+        worker.set_progress(q_idx + 1, len(queries), f"Google Searching {label} hiring posts & contacts...")
+
+        g_url = build_google_search_url(query, recent_month=True)
+        try:
+            page.goto(g_url, wait_until="domcontentloaded", timeout=22000)
+            human_delay(2.0, 3.8)
+        except Exception:
+            continue
+
+        gate = detect_human_gate(page)
+        if gate:
+            google_gated = True
+            db.log_activity("harvester", f"Google verification on {label}", "warn", gate)
+            break
+
+        human_scroll(page, steps=2)
+        cards = page.locator("div.g, div.MjjYud")
+        count = min(cards.count(), max_per_source)
+        visit_targets: list[tuple[str, str, str]] = []
+
+        for idx in range(count):
+            card = cards.nth(idx)
+            try:
+                card_text = (card.inner_text(timeout=1000) or "").strip()
+                link = card.locator("a[href^='http']").first
+                href = (link.get_attribute("href") or "").strip() if link.count() > 0 else ""
+                h3 = card.locator("h3").first
+                title = (h3.inner_text(timeout=800) or "").strip() if h3.count() > 0 else card_text.splitlines()[0] if card_text else ""
+            except Exception:
+                continue
+            if not href or "google.com/" in href:
+                continue
+
+            snip_emails = extract_hr_emails(card_text)
+            snip_phones = extract_hr_phones(card_text)
+            if snip_emails or snip_phones:
+                saved, q_emails, q_phones = _persist_harvested_lead(
+                    db, profile, source, title, "", href, card_text, snip_emails, snip_phones
+                )
+                if saved:
+                    per_source_emails[source] += len(q_emails)
+                    for em in q_emails:
+                        if em not in total_emails:
+                            total_emails.append(em)
+                    for ph in q_phones:
+                        if ph not in total_phones:
+                            total_phones.append(ph)
+            else:
+                visit_targets.append((href, title, card_text))
+
+        # Visit up to 4 promising public posts/Reels/JDs per source to inspect caption & metadata
+        for href, title, snip in visit_targets[:4]:
+            if worker.should_stop():
+                break
+            try:
+                page.goto(href, wait_until="domcontentloaded", timeout=15000)
+                human_delay(1.5, 2.8)
+                if detect_human_gate(page):
+                    continue
+                html = page.content()
+                meta = extract_post_metadata_and_contacts(html, href)
+                combined = f"{snip}\n{meta['text']}"
+                saved, q_emails, q_phones = _persist_harvested_lead(
+                    db,
+                    profile,
+                    source,
+                    meta["title"] or title,
+                    meta["company"],
+                    href,
+                    combined,
+                    meta["emails"],
+                    meta["phones"],
+                )
+                if saved:
+                    per_source_emails[source] += len(q_emails)
+                    for em in q_emails:
+                        if em not in total_emails:
+                            total_emails.append(em)
+                    for ph in q_phones:
+                        if ph not in total_phones:
+                            total_phones.append(ph)
+            except Exception:
+                continue
+
+    # If Google was CAPTCHA-gated or returned 0 leads, supplement via public Bing/DuckDuckGo harvester
+    if google_gated or len(total_emails) == 0:
+        fallback = harvest_public_web_contacts(
+            db, sources=sources, custom_query=custom_query, fetch_pages=True
+        )
+        for em in fallback["emails"]:
+            if em not in total_emails:
+                total_emails.append(em)
+        for ph in fallback["phones"]:
+            if ph not in total_phones:
+                total_phones.append(ph)
+        for k, v in fallback["by_source"].items():
+            per_source_emails[k] = per_source_emails.get(k, 0) + v
+
+    return {
+        "found_emails": len(total_emails),
+        "found_phones": len(total_phones),
+        "by_source": per_source_emails,
+        "google_gated": google_gated,
+        "emails": total_emails,
+        "phones": total_phones,
+    }

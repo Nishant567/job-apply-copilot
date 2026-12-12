@@ -356,14 +356,15 @@ class CopilotTests(unittest.TestCase):
         from app.config import PLATFORM_DAILY_LIMITS
         from app.platforms_engine import PLATFORM_SPECS, build_platform_search_url
 
-        self.assertEqual(len(PLATFORM_DAILY_LIMITS), 15)
+        self.assertEqual(len(PLATFORM_DAILY_LIMITS), 16)
         for key in PLATFORM_SPECS:
             url = build_platform_search_url(key, self.profile)
             self.assertTrue(url.startswith("https://"), f"Bad URL for {key}: {url}")
 
         usage = self.db.get_daily_usage()
         self.assertIn("portals", usage)
-        self.assertEqual(len(usage["portals"]), 15)
+        self.assertEqual(len(usage["portals"]), 16)
+        self.assertEqual(usage["portals"]["nexthire"]["limit"], 8)
         self.assertEqual(usage["portals"]["workindia"]["limit"], 8)
         self.assertEqual(usage["portals"]["indeed"]["limit"], 8)
         self.assertEqual(usage["portals"]["naukrigulf"]["limit"], 6)
@@ -375,7 +376,7 @@ class CopilotTests(unittest.TestCase):
 
         text = (
             "Hiring .NET 8 Developer! Call Priya at +91 9876543210 or 08800112233, "
-            "or email talent@mycorp.in. Year 2026, Pin 201301."
+            "or email talent [at] mycorp [dot] in, support@hirist.tech, logo@2x.png. Year 2026, Pin 201301."
         )
         phones = extract_hr_phones(text)
         self.assertEqual(phones, ["+91 9876543210", "+91 8800112233"])
@@ -383,6 +384,70 @@ class CopilotTests(unittest.TestCase):
 
         li_url = build_linkedin_hiring_posts_url(self.profile)
         self.assertIn("linkedin.com/search/results/content/", li_url)
+
+    def test_multi_source_harvester_and_instagram_metadata(self) -> None:
+        from app.contact_harvester import (
+            HARVEST_SOURCES,
+            build_harvest_queries,
+            extract_post_metadata_and_contacts,
+            harvest_public_web_contacts,
+        )
+
+        dotnet_profile = self.db.update_profile(
+            {
+                "target_role": "ASP.NET Core Developer",
+                "tech_stack": "C#, ASP.NET Core 8, .NET 8, SQL Server 2022, Web API",
+            }
+        )
+        self.assertEqual(
+            set(HARVEST_SOURCES),
+            {"nexthire", "hirist", "apna", "glassdoor", "linkedin", "instagram"},
+        )
+        queries = build_harvest_queries(dotnet_profile)
+        sources_in_queries = {src for src, _ in queries}
+        self.assertEqual(sources_in_queries, set(HARVEST_SOURCES))
+
+        # Instagram reel/video HTML with og:description caption + phone + obfuscated email
+        ig_html = """
+        <html>
+          <head>
+            <title>TechCareers India (@techcareers_in) • Instagram reel</title>
+            <meta property="og:title" content="Hiring ASP.NET Core Developer in Noida" />
+            <meta property="og:description" content="5,210 likes - @techcareers_in: Urgent opening for .NET 8 / C# Developer (3+ yrs). Send CV to hr.noida [at] dotnetlabs [dot] in or call +91 9811223344." />
+          </head>
+          <body>Instagram reel caption text</body>
+        </html>
+        """
+        meta = extract_post_metadata_and_contacts(ig_html, "https://www.instagram.com/reel/Cxyz123/")
+        self.assertEqual(meta["emails"], ["hr.noida@dotnetlabs.in"])
+        self.assertEqual(meta["phones"], ["+91 9811223344"])
+
+        # Harvest via mocked search results across NextHire, Hirist, Apna, Glassdoor, LinkedIn & Instagram
+        fake_results = [
+            {
+                "title": "NextHire - Hiring .NET Developer",
+                "url": "https://www.nexthire.in/jobs/dotnet-dev-1",
+                "snippet": "Immediate ASP.NET Core 8 Developer opening. Share CV at careers@nexthireclient.in",
+            },
+            {
+                "title": "Instagram Video - IT Hiring",
+                "url": "https://www.instagram.com/reel/DemoReel99/",
+                "snippet": "Hiring C# / .NET Software Developer. Email resume@instahire.co.in",
+            },
+        ]
+        with patch("app.contact_harvester._search_bing_rss", return_value=fake_results), patch(
+            "app.contact_harvester._search_duckduckgo_html", return_value=[]
+        ):
+            res = harvest_public_web_contacts(
+                self.db, sources=["nexthire", "instagram"], fetch_pages=False
+            )
+        self.assertEqual(res["found_emails"], 2)
+        self.assertIn("careers@nexthireclient.in", res["emails"])
+        self.assertIn("resume@instahire.co.in", res["emails"])
+        queued = self.db.list_emails()
+        queued_addrs = {e["recipient_email"] for e in queued}
+        self.assertIn("careers@nexthireclient.in", queued_addrs)
+        self.assertIn("resume@instahire.co.in", queued_addrs)
 
     def test_search_all_platforms_survives_single_portal_timeout(self) -> None:
         from unittest.mock import MagicMock

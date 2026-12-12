@@ -157,6 +157,24 @@
             </div>
           </div>
 
+          <div class="extractor-bar">
+            <div class="field" style="flex: 1 1 240px;">
+              <label for="harvest-source-select">Google &amp; Social Post Harvester (NextHire, Hirist, Apna, Glassdoor, LinkedIn, Instagram Posts/Reels)</label>
+              <select id="harvest-source-select" class="portal-select">
+                <option value="all">All Sources (NextHire + Hirist + Apna + Glassdoor + LinkedIn + Instagram)</option>
+                <option value="instagram">Instagram Hiring Posts &amp; Videos/Reels (via Google)</option>
+                <option value="nexthire">NextHire Posts &amp; HR Emails</option>
+                <option value="hirist">Hirist.tech Posts &amp; HR Emails</option>
+                <option value="apna">Apna Jobs Posts &amp; Contacts</option>
+                <option value="glassdoor">Glassdoor Posts &amp; Contacts</option>
+                <option value="linkedin">LinkedIn Public Hiring Posts (via Google)</option>
+              </select>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btn-harvest-contacts" class="btn btn-primary">Extract Posts &amp; HR Emails</button>
+            </div>
+          </div>
+
           <div tabindex="0" role="region" aria-label="Queued Gmail applications" class="table-wrapper">
             <table>
               <thead>
@@ -185,22 +203,23 @@
             <div class="btn-row">
               <button type="button" id="btn-add-manual-job" class="btn btn-secondary">+ Paste Job / JD</button>
               <select id="portal-select" aria-label="Select Job Portal" class="portal-select">
-                <option value="all">All 15 Portals (Naukri + Indeed + WorkIndia + Hirist + Shine + More)</option>
+                <option value="all">All 16 Portals (Naukri + NextHire + Hirist + Apna + Glassdoor + More)</option>
                 <option value="naukri">1. Naukri.com (Max 10/day)</option>
-                <option value="indeed">2. Indeed India (Max 8/day)</option>
-                <option value="workindia">3. WorkIndia (Max 8/day)</option>
-                <option value="hirist">4. Hirist.tech (Max 8/day)</option>
-                <option value="instahyre">5. Instahyre (Max 8/day)</option>
-                <option value="shine">6. Shine.com (Max 8/day)</option>
-                <option value="cutshort">7. Cutshort (Max 8/day)</option>
-                <option value="foundit">8. Foundit / Monster (Max 8/day)</option>
-                <option value="apna">9. Apna Jobs (Max 8/day)</option>
-                <option value="timesjobs">10. TimesJobs (Max 8/day)</option>
-                <option value="wellfound">11. Wellfound (Max 6/day)</option>
-                <option value="glassdoor">12. Glassdoor India (Max 6/day)</option>
-                <option value="weekday">13. Weekday (Max 6/day)</option>
-                <option value="naukrigulf">14. NaukriGulf (Max 6/day)</option>
-                <option value="gulftalent">15. GulfTalent (Max 6/day)</option>
+                <option value="nexthire">2. NextHire (Max 8/day)</option>
+                <option value="hirist">3. Hirist.tech (Max 8/day)</option>
+                <option value="apna">4. Apna Jobs (Max 8/day)</option>
+                <option value="glassdoor">5. Glassdoor India (Max 6/day)</option>
+                <option value="indeed">6. Indeed India (Max 8/day)</option>
+                <option value="workindia">7. WorkIndia (Max 8/day)</option>
+                <option value="instahyre">8. Instahyre (Max 8/day)</option>
+                <option value="shine">9. Shine.com (Max 8/day)</option>
+                <option value="cutshort">10. Cutshort (Max 8/day)</option>
+                <option value="foundit">11. Foundit / Monster (Max 8/day)</option>
+                <option value="timesjobs">12. TimesJobs (Max 8/day)</option>
+                <option value="wellfound">13. Wellfound (Max 6/day)</option>
+                <option value="weekday">14. Weekday (Max 6/day)</option>
+                <option value="naukrigulf">15. NaukriGulf (Max 6/day)</option>
+                <option value="gulftalent">16. GulfTalent (Max 6/day)</option>
               </select>
               <button type="button" id="btn-search-naukri" class="btn btn-secondary">Search Selected Portal</button>
               <button type="button" id="btn-apply-naukri-daily" class="btn btn-naukri">Apply High-Match Across Portals</button>

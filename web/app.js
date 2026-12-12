@@ -590,12 +590,23 @@ function setupActions() {
     }
   });
 
+  document.getElementById("btn-harvest-contacts")?.addEventListener("click", async () => {
+    const source = document.getElementById("harvest-source-select")?.value || "all";
+    try {
+      await apiPost("/api/harvest/contacts", { source });
+      showToast(`Extracting posts & HR contacts (${source === "all" ? "NextHire, Hirist, Apna, Glassdoor, LinkedIn & Instagram" : source})...`);
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
   // Multi-portal controls
   document.getElementById("btn-search-naukri").addEventListener("click", async () => {
     try {
       const platform = document.getElementById("portal-select").value || "all";
       await apiPost("/api/portals/search", { platform, max_jobs: 12 });
-      showToast(`Searching ${platform === "all" ? "all 15 job portals" : platform}...`);
+      showToast(`Searching ${platform === "all" ? "all 16 job portals" : platform}...`);
       await refreshAll();
     } catch (err) {
       showToast(err.message);

@@ -12,12 +12,44 @@ PHONE_RE = re.compile(r"(?:\+91[\s\-]?|0)?([6-9]\d{9})\b|\+971[\s\-]?\d[\s\-\d]{
 IGNORED_EMAIL_DOMAINS = {
     "naukri.com",
     "linkedin.com",
+    "instagram.com",
+    "facebook.com",
+    "fb.com",
+    "meta.com",
+    "google.com",
+    "gstatic.com",
+    "bing.com",
+    "microsoft.com",
+    "duckduckgo.com",
+    "glassdoor.com",
+    "glassdoor.co.in",
+    "apna.co",
+    "hirist.com",
+    "hirist.tech",
+    "indeed.com",
+    "shine.com",
+    "foundit.in",
+    "timesjobs.com",
     "example.com",
     "sentry.io",
     "w3.org",
     "schema.org",
     "gmail.com.invalid",
 }
+
+IGNORED_EMAIL_EXTENSIONS = (
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".webp",
+    ".ico",
+    ".css",
+    ".js",
+    ".woff",
+    ".woff2",
+)
 
 IGNORED_EMAIL_PREFIXES = (
     "noreply",
@@ -29,6 +61,12 @@ IGNORED_EMAIL_PREFIXES = (
     "unsubscribe",
     "abuse",
     "postmaster",
+    "mailer-daemon",
+    "security",
+    "notifications",
+    "support",
+    "helpdesk",
+    "feedback",
 )
 
 
@@ -115,17 +153,24 @@ def compute_job_match(
 
 
 def extract_hr_emails(text: str) -> list[str]:
-    """Extract plausible recruiter/HR email addresses from a job description."""
+    """Extract plausible recruiter/HR email addresses from a job description or social post."""
     if not text:
         return []
+    # Normalize common human obfuscations like "hr [at] company [dot] com"
+    normalized = re.sub(r"\s*(?:\[at\]|\(at\)|\{at\})\s*", "@", text, flags=re.IGNORECASE)
+    normalized = re.sub(r"\s*(?:\[dot\]|\(dot\)|\{dot\})\s*", ".", normalized, flags=re.IGNORECASE)
     found: list[str] = []
     seen: set[str] = set()
-    for match in EMAIL_RE.findall(text):
-        email = match.strip().lower()
+    for match in EMAIL_RE.findall(normalized):
+        email = match.strip().strip(".").lower()
         if "@" not in email:
             continue
         local, domain = email.split("@", 1)
+        if not local or not domain or "." not in domain:
+            continue
         if domain in IGNORED_EMAIL_DOMAINS:
+            continue
+        if any(domain.endswith(ext) for ext in IGNORED_EMAIL_EXTENSIONS):
             continue
         if any(local.startswith(prefix) for prefix in IGNORED_EMAIL_PREFIXES):
             continue

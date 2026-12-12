@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .config import DEFAULT_HOST, DEFAULT_PORT, RESUMES_DIR, WEB_DIR, ensure_directories
+from .contact_harvester import HARVEST_SOURCES, harvest_public_web_contacts, harvest_via_google_browser
 from .db import Database
 from .gmail_engine import (
     check_gmail_cli_available,
@@ -412,6 +413,30 @@ def create_handler(state: AppState):
                 if not accepted:
                     return self._send_json({"ok": False, "error": "Browser task already running."}, HTTPStatus.CONFLICT)
                 return self._send_json({"ok": True})
+
+            if path == "/api/harvest/contacts":
+                raw_source = (data.get("source") or "all").strip().lower()
+                sources = list(HARVEST_SOURCES) if raw_source in ("", "all") else [s for s in raw_source.split(",") if s in HARVEST_SOURCES]
+                custom_query = (data.get("query") or "").strip()
+                accepted = state.worker.submit(
+                    "Multi-Source & Google/Instagram Post Harvester",
+                    lambda page, worker: harvest_via_google_browser(
+                        page, worker, state.db, sources=sources or list(HARVEST_SOURCES), custom_query=custom_query
+                    ),
+                )
+                if not accepted:
+                    return self._send_json({"ok": False, "error": "Browser task already running."}, HTTPStatus.CONFLICT)
+                return self._send_json({"ok": True})
+
+            if path == "/api/harvest/web":
+                raw_source = (data.get("source") or "all").strip().lower()
+                sources = list(HARVEST_SOURCES) if raw_source in ("", "all") else [s for s in raw_source.split(",") if s in HARVEST_SOURCES]
+                custom_query = (data.get("query") or "").strip()
+                fetch_pages = bool(data.get("fetch_pages", True))
+                res = harvest_public_web_contacts(
+                    state.db, sources=sources or list(HARVEST_SOURCES), custom_query=custom_query, fetch_pages=fetch_pages
+                )
+                return self._send_json({"ok": True, **res})
 
             m_job_status = re.fullmatch(r"/api/jobs/(\d+)/status", path)
             if m_job_status:

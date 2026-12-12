@@ -100,8 +100,14 @@ class UiE2ETests(unittest.TestCase):
                     page.click("#tab-profile")
                     self.assertEqual(page.input_value("#pf-role"), "Full-Stack Developer")
 
-                    # Gmail modal: add HR email & verify table row + edit modal
+                    # Gmail modal: add HR email & verify table row + edit modal + new harvester UI
                     page.click("#tab-gmail")
+                    self.assertTrue(page.is_visible("#harvest-source-select"))
+                    self.assertTrue(page.is_visible("#btn-harvest-contacts"))
+                    page.select_option("#harvest-source-select", "instagram")
+                    page.click("#btn-harvest-contacts")
+                    page.wait_for_timeout(150)
+
                     page.click("#btn-add-hr-emails")
                     page.fill("#inp-hr-bulk", "hr@acme.in | Acme Tech | Full-Stack Developer | Priya")
                     page.click("#form-hr-emails button[type='submit']")

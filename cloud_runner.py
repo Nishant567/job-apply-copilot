@@ -22,6 +22,7 @@ from typing import Any
 from urllib.request import Request, urlopen
 
 from app.config import DATA_DIR, RESUMES_DIR, ensure_directories
+from app.contact_harvester import build_google_search_url, build_harvest_queries, harvest_public_web_contacts
 from app.db import Database
 from app.gmail_engine import compute_human_email_delay, dispatch_single_email
 from app.linkedin_engine import build_linkedin_hiring_posts_url, build_linkedin_people_url
@@ -275,6 +276,7 @@ def send_daily_summary_email(
     feed_counts: dict[str, int],
     errors: list[str],
     portal_report: dict[str, Any] | None = None,
+    harvest_report: dict[str, Any] | None = None,
 ) -> bool:
     """Send a complete 3-section summary email (Gmail + Job Sites + LinkedIn)."""
     sender = (profile.get("email") or "").strip()
@@ -295,6 +297,12 @@ def send_daily_summary_email(
     if feed_counts:
         feed_line = ", ".join(f"{k}: {v}" for k, v in feed_counts.items())
         lines.append(f"- Cloud Public Feeds High Matches: {feed_line}")
+    if harvest_report and harvest_report.get("found_emails", 0) > 0:
+        by_src = ", ".join(f"{k}: {v}" for k, v in (harvest_report.get("by_source") or {}).items() if v)
+        lines.append(
+            f"- Public Post/Social HR Emails Extracted (NextHire/Hirist/Apna/Glassdoor/LinkedIn/Instagram): "
+            f"{harvest_report['found_emails']} ({by_src or 'queued'})"
+        )
 
     if portal_report and portal_report.get("ran"):
         psummary = (portal_report.get("portals") or {}).get("summary") or {}
@@ -315,12 +323,14 @@ def send_daily_summary_email(
         "",
         "1-Tap Mobile Search Links (Pre-filtered for your .NET / ASP.NET Core Stack):",
         f"  * Naukri: {build_naukri_search_url(profile)}",
+        f"  * NextHire: {build_platform_search_url('nexthire', profile)}",
+        f"  * Hirist.tech: {build_platform_search_url('hirist', profile)}",
+        f"  * Apna Jobs: {build_platform_search_url('apna', profile)}",
+        f"  * Glassdoor India: {build_platform_search_url('glassdoor', profile)}",
         f"  * Indeed India: {build_platform_search_url('indeed', profile)}",
         f"  * WorkIndia: {build_platform_search_url('workindia', profile)}",
-        f"  * Hirist.tech: {build_platform_search_url('hirist', profile)}",
         f"  * Shine: {build_platform_search_url('shine', profile)}",
-        f"  * Foundit: {build_platform_search_url('foundit', profile)}",
-        f"  * NaukriGulf: {build_platform_search_url('naukrigulf', profile)}",
+        f"  * Instagram Hiring Posts & Reels (Google): {build_google_search_url(build_harvest_queries(profile, ['instagram'])[0][1])}",
     ])
 
     lines.extend(["", "=== 3. LINKEDIN CONNECTIONS & HIRING POSTS UPDATE ==="])
@@ -384,8 +394,13 @@ def run_daily_cloud_cycle(
 
     if skip_feeds:
         high_matches, feed_counts = [], {}
+        harvest_report: dict[str, Any] = {"found_emails": 0, "found_phones": 0, "by_source": {}}
     else:
         high_matches, feed_counts = fetch_public_matching_jobs(database, profile)
+        try:
+            harvest_report = harvest_public_web_contacts(database, fetch_pages=True)
+        except Exception as exc:
+            harvest_report = {"found_emails": 0, "found_phones": 0, "error": str(exc)}
 
     portal_report = {"ran": False} if skip_portals else run_cloud_browser_portals(database)
 
@@ -412,13 +427,18 @@ def run_daily_cloud_cycle(
     summary_sent = False
     if send_summary:
         summary_sent = send_daily_summary_email(
-            profile, sent_count, sent_details, high_matches, feed_counts, errors, portal_report
+            profile, sent_count, sent_details, high_matches, feed_counts, errors, portal_report, harvest_report
         )
 
     return {
         "sent_count": sent_count,
         "high_matches_found": len(high_matches),
         "feed_counts": feed_counts,
+        "harvest_report": {
+            "found_emails": harvest_report.get("found_emails", 0),
+            "found_phones": harvest_report.get("found_phones", 0),
+            "by_source": harvest_report.get("by_source", {}),
+        },
         "portal_report": portal_report,
         "errors": errors,
         "summary_sent": summary_sent,

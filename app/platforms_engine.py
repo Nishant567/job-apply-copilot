@@ -23,6 +23,7 @@ from .personalizer import (
     compose_human_email,
     compute_job_match,
     extract_hr_emails,
+    extract_hr_phones,
     parse_skills,
 )
 
@@ -41,6 +42,17 @@ class PlatformSpec:
 
 
 PLATFORM_SPECS: dict[str, PlatformSpec] = {
+    "nexthire": PlatformSpec(
+        key="nexthire",
+        label="NextHire",
+        base_url="https://www.nexthire.in",
+        login_url="https://www.nexthire.in/",
+        card_selector="div.job-card, article.job-listing, div[class*='job'], li:has(a[href*='job'])",
+        title_selector="h2 a, h3 a, a[href*='job'], a[href*='career']",
+        company_selector=".company-name, span[class*='company'], p[class*='company']",
+        location_selector=".location, span[class*='location']",
+        apply_selector="button:has-text('Apply'), a:has-text('Apply')",
+    ),
     "indeed": PlatformSpec(
         key="indeed",
         label="Indeed India",
@@ -223,6 +235,7 @@ def build_platform_search_url(platform_key: str, profile: dict[str, Any]) -> str
     exp = re.sub(r"[^\d]", "", str(profile.get("experience_years") or "")) or "3"
 
     url_map = {
+        "nexthire": f"https://www.google.com/search?q={quote_plus('(site:nexthire.in OR site:nexthire.co OR site:mynexthire.com) ' + primary_query + ' hiring')}",
         "indeed": f"https://in.indeed.com/jobs?q={quote_plus(primary_query)}&l={quote_plus(loc)}&sort=date",
         "shine": f"https://www.shine.com/job-search/{slug}-jobs?q={quote_plus(primary_query)}&loc={quote_plus(loc)}",
         "workindia": f"https://www.workindia.in/jobs-in-{re.sub(r'[^a-z0-9]+', '-', loc.lower()).strip('-') or 'delhi'}/?q={quote_plus(primary_query)}",
@@ -320,6 +333,7 @@ def search_platform_jobs(
 
         score, matched, missing = compute_job_match(profile, title, card_text, card_text)
         emails = extract_hr_emails(card_text)
+        phones = extract_hr_phones(card_text)
 
         job_id = db.upsert_job(
             {
@@ -333,6 +347,7 @@ def search_platform_jobs(
                 "job_url": href,
                 "apply_type": "gmail_email" if emails else f"{platform_key}_apply",
                 "hr_email": emails[0] if emails else "",
+                "hr_phone": phones[0] if phones else "",
                 "description": card_text[:2000],
                 "status": "discovered",
             }
@@ -346,20 +361,91 @@ def search_platform_jobs(
                 company=company,
                 role_title=title,
                 matched_skills=matched,
+                job_context=f"I found this {title} opening on {spec.label} and wanted to apply directly.",
             )
             db.add_email_item(
                 {
                     "job_id": job_id,
                     "recipient_email": emails[0],
+                    "hr_phone": phones[0] if phones else "",
                     "company": company,
                     "role_title": title,
                     "subject": subj,
                     "body": body,
                     "attachment_path": profile.get("resume_path", ""),
-                    "status": "pending_review",
+                    "status": "approved" if score >= int(profile.get("min_naukri_match_score") or 60) else "pending_review",
                 }
             )
         worker.set_progress(idx + 1, total, f"{spec.label}: {idx + 1}/{total}")
+
+    # Deep detail-page HR contact extraction for high-priority contact-rich portals
+    if platform_key in ("hirist", "apna", "glassdoor", "nexthire") and saved_ids:
+        detail_candidates = [
+            j for j in db.list_jobs(source=platform_key, limit=25)
+            if j["id"] in saved_ids and j.get("job_url") and not j.get("hr_email")
+        ][:4]
+        for j in detail_candidates:
+            if worker.should_stop():
+                break
+            try:
+                page.goto(j["job_url"], wait_until="domcontentloaded", timeout=18000)
+                human_delay(1.2, 2.2)
+                if detect_human_gate(page):
+                    continue
+                detail_text = page.locator("main, article, body").first.inner_text(timeout=2000) or ""
+                mailto_hrefs = page.eval_on_selector_all(
+                    "a[href^='mailto:']",
+                    "els => els.map(e => e.getAttribute('href') || '').join(' ')",
+                )
+                combined = f"{detail_text}\n{mailto_hrefs}"
+                d_emails = extract_hr_emails(combined)
+                d_phones = extract_hr_phones(combined)
+                if not d_emails and not d_phones:
+                    continue
+                d_score, d_matched, d_missing = compute_job_match(
+                    profile, j.get("title", ""), j.get("skills_found", ""), combined[:2500]
+                )
+                db.upsert_job(
+                    {
+                        "source": platform_key,
+                        "title": j.get("title", ""),
+                        "company": j.get("company", ""),
+                        "location": j.get("location", ""),
+                        "matched_skills": ", ".join(d_matched),
+                        "missing_skills": ", ".join(d_missing),
+                        "match_score": max(int(j.get("match_score") or 0), d_score),
+                        "job_url": j["job_url"],
+                        "apply_type": "gmail_email" if d_emails else f"{platform_key}_apply",
+                        "hr_email": d_emails[0] if d_emails else "",
+                        "hr_phone": d_phones[0] if d_phones else "",
+                        "description": combined[:2500],
+                        "status": "discovered",
+                    }
+                )
+                for em in d_emails[:2]:
+                    subj, body = compose_human_email(
+                        profile,
+                        recipient_name="",
+                        company=j.get("company", ""),
+                        role_title=j.get("title", ""),
+                        matched_skills=d_matched,
+                        job_context=f"I noticed this {j.get('title', 'role')} listing on {spec.label} and wanted to share my resume directly.",
+                    )
+                    db.add_email_item(
+                        {
+                            "job_id": j["id"],
+                            "recipient_email": em,
+                            "hr_phone": d_phones[0] if d_phones else "",
+                            "company": j.get("company", ""),
+                            "role_title": j.get("title", ""),
+                            "subject": subj,
+                            "body": body,
+                            "attachment_path": profile.get("resume_path", ""),
+                            "status": "approved" if d_score >= int(profile.get("min_naukri_match_score") or 60) else "pending_review",
+                        }
+                    )
+            except Exception:
+                continue
 
     db.log_activity(platform_key, f"{spec.label} search", "success", f"Found {len(saved_ids)} jobs")
     return {"found": len(saved_ids), "job_ids": saved_ids}
@@ -374,9 +460,9 @@ def search_all_platforms(
 ) -> dict[str, Any]:
     """Scan all configured job portals sequentially, skipping any blocked by CAPTCHA/Cloudflare."""
     default_order = [
-        "naukri", "hirist", "workindia", "shine", "instahyre",
-        "cutshort", "foundit", "timesjobs", "apna", "naukrigulf",
-        "gulftalent", "wellfound", "weekday", "indeed", "glassdoor",
+        "naukri", "nexthire", "hirist", "apna", "glassdoor", "workindia", "shine",
+        "instahyre", "cutshort", "foundit", "timesjobs", "naukrigulf", "gulftalent",
+        "wellfound", "weekday", "indeed",
     ]
     targets = platforms or [k for k in default_order if k in PLATFORM_DAILY_LIMITS]
     summary: dict[str, int] = {}
