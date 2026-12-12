@@ -191,7 +191,12 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
 
 
 def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
-    """Run headless Playwright portal & LinkedIn scans if CLOUD_SESSION_B64 is configured."""
+    """Run headless Playwright portals ONLY when explicitly enabled (anti-ban datacenter IP guard)."""
+    if os.environ.get("ENABLE_CLOUD_PORTALS", "").lower() not in ("1", "true", "yes"):
+        return {
+            "ran": False,
+            "reason": "Anti-ban guard active: portals/LinkedIn run on your saved home browser profile; cloud runs ban-proof Gmail + .NET feeds.",
+        }
     session_b64 = (os.environ.get("CLOUD_SESSION_B64") or "").strip()
     if not session_b64:
         return {"ran": False, "reason": "CLOUD_SESSION_B64 not set"}
@@ -325,7 +330,8 @@ def send_daily_summary_email(
             for g in dict.fromkeys(gates):
                 lines.append(f"  * {g}")
     else:
-        lines.append("- Cloud browser portals did not run (CLOUD_SESSION_B64 missing).")
+        reason = (portal_report or {}).get("reason") or "Cloud portals paused to protect your accounts."
+        lines.append(f"- {reason}")
 
     lines.extend([
         "",
