@@ -52,6 +52,12 @@ class FakeWorker:
     def request_stop(self) -> None:
         return None
 
+    def set_progress(self, done: int, total: int, message: str = "") -> None:
+        return None
+
+    def should_stop(self) -> bool:
+        return False
+
 
 class CopilotTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -346,6 +352,20 @@ class CopilotTests(unittest.TestCase):
 
         li_url = build_linkedin_hiring_posts_url(self.profile)
         self.assertIn("linkedin.com/search/results/content/", li_url)
+
+    def test_search_all_platforms_survives_single_portal_timeout(self) -> None:
+        from unittest.mock import MagicMock
+        from app.platforms_engine import build_platform_search_url, search_all_platforms
+
+        # Clean slug normalization check (C# -> CSharp, .NET -> dotnet)
+        hirist_url = build_platform_search_url("hirist", self.profile)
+        self.assertNotIn("-c-", hirist_url)
+
+        mock_page = MagicMock()
+        mock_page.goto.side_effect = TimeoutError("Simulated portal timeout")
+        res = search_all_platforms(mock_page, FakeWorker(), self.db, platforms=["hirist", "indeed"], max_per_platform=5)
+        self.assertEqual(res["total_found"], 0)
+        self.assertEqual(set(res["summary"].keys()), {"hirist", "indeed"})
 
 
 if __name__ == "__main__":

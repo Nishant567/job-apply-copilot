@@ -3,6 +3,7 @@ __pycache__/
 .pytest_cache/
 data/browser_profile/
 data/cloud_session.json
+data/CLOUD_SESSION_B64.txt
 *.db-wal
 *.db-shm
 debug.log

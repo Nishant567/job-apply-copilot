@@ -599,6 +599,21 @@
     </form>
   </dialog>
 
+  <dialog id="dlg-cloud-session" class="modal">
+    <form method="dialog">
+      <h3>Your CLOUD_SESSION_B64 Secret</h3>
+      <p class="muted">Copy this value and paste it into GitHub Repository Secrets under the name <code>CLOUD_SESSION_B64</code>.</p>
+      <div class="field">
+        <label for="inp-cloud-session-b64">Session Secret Value</label>
+        <textarea id="inp-cloud-session-b64" rows="6" readonly></textarea>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="btn-copy-cloud-session">Copy Text</button>
+        <button type="button" class="btn btn-primary" data-close-dialog="dlg-cloud-session">Done</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast-region" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="/app.js"></script>

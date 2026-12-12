@@ -621,15 +621,38 @@ function setupActions() {
 
   document.getElementById("btn-export-cloud-session")?.addEventListener("click", async () => {
     try {
+      showToast("Exporting your browser session...");
       const res = await apiPost("/api/cloud/export-session", {});
-      if (navigator.clipboard && res.session_b64) {
-        await navigator.clipboard.writeText(res.session_b64);
-        showToast("Cloud session copied to clipboard! Paste into CLOUD_SESSION_B64 secret.");
-      } else {
-        showToast("Cloud session exported.");
+      if (res.session_b64) {
+        const box = document.getElementById("inp-cloud-session-b64");
+        box.value = res.session_b64;
+        document.getElementById("dlg-cloud-session").showModal();
+        try {
+          if (navigator.clipboard) {
+            await navigator.clipboard.writeText(res.session_b64);
+            showToast("Cloud session copied to clipboard!");
+          }
+        } catch {
+          // Modal shows text for manual copy if clipboard blocked
+        }
       }
     } catch (err) {
       showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-copy-cloud-session")?.addEventListener("click", async () => {
+    const box = document.getElementById("inp-cloud-session-b64");
+    box.select();
+    try {
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(box.value);
+      } else {
+        document.execCommand("copy");
+      }
+      showToast("Copied CLOUD_SESSION_B64!");
+    } catch {
+      showToast("Selected text — press Ctrl+C to copy.");
     }
   });
 

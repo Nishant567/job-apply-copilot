@@ -164,12 +164,31 @@ class BrowserWorker:
         return True
 
     def export_storage_state_b64(self) -> str:
-        """Export current persistent browser cookies/session as base64 JSON for cloud runs."""
+        """Export current persistent browser cookies/session safely from BrowserWorker thread."""
         state_file = DATA_DIR / "cloud_session.json"
-        if self._context is not None:
-            self._context.storage_state(path=str(state_file))
+        done_evt = threading.Event()
+        err_box: list[str] = []
+
+        def _do_export(page: Page, _worker: "BrowserWorker") -> dict[str, Any]:
+            try:
+                page.context.storage_state(path=str(state_file))
+                return {"exported": True}
+            except Exception as exc:
+                err_box.append(str(exc))
+                return {"exported": False}
+            finally:
+                done_evt.set()
+
+        # If worker is currently idle, submit export task; if waiting_human/running, read saved file if present
+        with self._lock:
+            busy = self.status["state"] in ("running", "waiting_human")
+        if not busy:
+            if self.submit("Export Cloud Session", _do_export):
+                done_evt.wait(timeout=25.0)
+        if err_box:
+            raise RuntimeError(err_box[0])
         if not state_file.is_file():
-            raise RuntimeError("Open Browser & Log In first before exporting your cloud session.")
+            raise RuntimeError("Open Browser & Log In first (or click Resume if login tab is open), then export.")
         return base64.b64encode(state_file.read_bytes()).decode("ascii")
 
     def _ensure_browser(self) -> Page:

@@ -198,12 +198,26 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
 }
 
 
+def _clean_search_terms(profile: dict[str, Any]) -> tuple[str, str]:
+    """Normalize role and tech stack (e.g. C# -> csharp, .NET -> dotnet) without duplicates."""
+    role = (profile.get("target_role") or "ASP.NET Core Developer").split("/")[0].strip()
+    skills = parse_skills(profile.get("tech_stack", ""))[:3]
+    raw_words = f"{role} {' '.join(skills)}".replace("C#", "CSharp").replace("c#", "csharp").replace(".NET", "dotnet").replace(".net", "dotnet")
+    seen: set[str] = set()
+    clean_tokens: list[str] = []
+    for tok in re.split(r"[^A-Za-z0-9]+", raw_words):
+        low = tok.lower()
+        if tok and low not in seen:
+            seen.add(low)
+            clean_tokens.append(tok)
+    query = " ".join(clean_tokens[:5]) or "dotnet developer"
+    slug = "-".join(t.lower() for t in clean_tokens[:4]) or "dotnet-developer"
+    return query, slug
+
+
 def build_platform_search_url(platform_key: str, profile: dict[str, Any]) -> str:
     """Build a search URL tailored to the user's role, skills, and locations."""
-    role = (profile.get("target_role") or "ASP.NET Core Developer").strip()
-    skills = parse_skills(profile.get("tech_stack", ""))[:3]
-    primary_query = f"{role.split('/')[0].strip()} {' '.join(skills[:2])}".strip()
-    slug = re.sub(r"[^a-z0-9]+", "-", primary_query.lower()).strip("-") or "dotnet-developer"
+    primary_query, slug = _clean_search_terms(profile)
     loc = (parse_skills(profile.get("preferred_locations", "")) or ["India"])[0]
     exp = re.sub(r"[^\d]", "", str(profile.get("experience_years") or "")) or "3"
 
@@ -246,8 +260,14 @@ def search_platform_jobs(
     profile = db.get_profile()
     url = build_platform_search_url(platform_key, profile)
     worker.set_progress(0, max_jobs, f"Searching {spec.label}...")
-    page.goto(url, wait_until="domcontentloaded", timeout=45000)
-    human_delay(2.5, 4.5)
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=22000)
+    except Exception as exc:
+        msg = f"{spec.label} skipped (slow or blocked response)"
+        db.log_activity(platform_key, f"{spec.label} search", "warn", str(exc)[:160])
+        worker.set_progress(0, max_jobs, msg)
+        return {"found": 0, "skipped": True, "error": msg}
+    human_delay(2.0, 3.8)
 
     gate = detect_human_gate(page)
     if gate:

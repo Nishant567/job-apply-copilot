@@ -66,8 +66,13 @@ def search_naukri_jobs(
     profile = db.get_profile()
     search_url = build_naukri_search_url(profile)
     worker.set_progress(0, max_jobs, "Opening Naukri job search...")
-    page.goto(search_url, wait_until="domcontentloaded", timeout=45000)
-    human_delay(2.5, 4.5)
+    try:
+        page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
+    except Exception as exc:
+        msg = "Naukri search timed out — retrying or skipping safely"
+        db.log_activity("naukri", "Job search timeout", "warn", str(exc)[:160])
+        return {"found": 0, "error": msg}
+    human_delay(2.0, 3.8)
 
     gate = detect_human_gate(page)
     if gate:
