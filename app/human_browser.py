@@ -255,12 +255,13 @@ class BrowserWorker:
                     last_result=result,
                 )
             except Exception as exc:
+                short_err = str(exc).splitlines()[0][:180]
                 self._set_status(
                     state="error",
                     current_task="",
                     human_prompt="",
-                    message=f"{task_name} paused/stopped: {exc}",
-                    last_result={"error": str(exc)},
+                    message=f"{task_name} paused: {short_err}",
+                    last_result={"error": short_err},
                 )
             finally:
                 self._task_queue.task_done()

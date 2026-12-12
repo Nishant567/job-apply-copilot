@@ -77,22 +77,38 @@ def compute_job_match(
 
     # Reward matching core skills without penalizing users who list 15-25 skills
     target_match_denominator = min(len(user_skills), 5) if user_skills else 1
-    skill_score = min(70.0, (len(matched) / target_match_denominator) * 70.0) if user_skills else 40.0
+    skill_score = min(70.0, (len(matched) / target_match_denominator) * 70.0) if user_skills else 35.0
+
+    title_low = (title or "").lower()
+    has_dotnet_in_title = any(k in title_low for k in (".net", "asp.net", "dotnet", "c#"))
+    unrelated_title = any(
+        bad in title_low
+        for bad in ("qa ", "quality assurance", "tester", "data engineer", "salesforce", "sap ", "ios ", "android ", "php ", "wordpress", "hr ", "sales ")
+    )
 
     role_tokens = [
         tok for tok in re.split(r"[\s,/+-]+", target_role)
         if len(tok) > 1 and tok not in ("developer", "engineer", "software")
     ]
-    title_low = (title or "").lower()
-    if any(k in haystack for k in (".net", "asp.net", "dotnet", "c#")):
-        role_score = 30.0
+    if has_dotnet_in_title:
+        role_score = 35.0
+        # Short job-portal cards (e.g. Indeed/WorkIndia) often omit skills in snippet;
+        # a direct .NET title match is still a strong candidate.
+        if len(matched) == 0 and len(haystack.strip()) < 160:
+            skill_score = 40.0
+    elif any(k in haystack for k in (".net", "asp.net", "dotnet", "c#")):
+        role_score = 25.0
     elif role_tokens:
         role_hits = sum(1 for tok in role_tokens if tok in title_low or tok in haystack)
         role_score = min(30.0, (role_hits / max(1, min(len(role_tokens), 2))) * 30.0)
     elif any(k in title_low for k in ("developer", "engineer", "software", "backend", "full")):
         role_score = 20.0
     else:
-        role_score = 15.0
+        role_score = 10.0
+
+    if unrelated_title and not has_dotnet_in_title:
+        role_score = max(0.0, role_score - 25.0)
+        skill_score = min(skill_score, 35.0)
 
     total = max(5, min(99, round(skill_score + role_score)))
     return total, matched, missing

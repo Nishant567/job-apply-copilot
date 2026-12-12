@@ -123,6 +123,10 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
             company = (item.get("company_name") or item.get("company") or item.get("companyName") or "").strip()
             job_url = (item.get("url") or item.get("applicationLink") or "").strip()
             location = (item.get("candidate_required_location") or item.get("location") or item.get("jobGeo") or "Remote").strip()
+            loc_low = location.lower()
+            # Skip remote jobs strictly locked to Americas/Europe only (keep India, Worldwide, Remote, UAE)
+            if loc_low and any(r in loc_low for r in ("usa only", "us only", "latam", "brazil", "mexico", "europe only", "uk only", "canada only")) and not any(ok in loc_low for ok in ("india", "worldwide", "anywhere", "global")):
+                continue
             desc = (item.get("description") or item.get("jobDescription") or item.get("jobExcerpt") or "").strip()
             tags = item.get("tags") or item.get("categories") or []
             skills_str = ", ".join(str(t) for t in tags if t)

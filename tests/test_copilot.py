@@ -109,6 +109,14 @@ class CopilotTests(unittest.TestCase):
         self.assertGreaterEqual(s2, 70)
         self.assertGreaterEqual(len(m2), 4)
 
+        # Short Indeed card ".Net Developer" with empty skills snippet must score >= 70%
+        s_short, _, _ = compute_job_match(long_profile, ".Net Developer", "", "HyTechPro Noida")
+        self.assertGreaterEqual(s_short, 70)
+
+        # Unrelated QA Engineer title should not falsely pass 60% high-match filter
+        s_qa, _, _ = compute_job_match(long_profile, "Lead QA Engineer (AI Voice)", "Azure DevOps, JavaScript, TypeScript", "")
+        self.assertLess(s_qa, 60)
+
     def test_linkedin_personalization_limits_and_roles(self) -> None:
         self.assertEqual(classify_linkedin_role("Senior Technical Recruiter at Razorpay"), "recruiter")
         self.assertEqual(classify_linkedin_role("Engineering Manager at Swiggy"), "hiring_manager")
