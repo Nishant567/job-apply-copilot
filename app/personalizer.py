@@ -84,9 +84,11 @@ def compute_job_match(
         if len(tok) > 1 and tok not in ("developer", "engineer", "software")
     ]
     title_low = (title or "").lower()
-    if role_tokens:
+    if any(k in haystack for k in (".net", "asp.net", "dotnet", "c#")):
+        role_score = 30.0
+    elif role_tokens:
         role_hits = sum(1 for tok in role_tokens if tok in title_low or tok in haystack)
-        role_score = min(30.0, (role_hits / len(role_tokens)) * 30.0)
+        role_score = min(30.0, (role_hits / max(1, min(len(role_tokens), 2))) * 30.0)
     elif any(k in title_low for k in ("developer", "engineer", "software", "backend", "full")):
         role_score = 20.0
     else:

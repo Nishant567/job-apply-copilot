@@ -91,17 +91,21 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
     """Fetch jobs from free public feeds (no login/CAPTCHA) and score them."""
     min_score = int(profile.get("min_naukri_match_score") or 60)
     feeds = [
-        ("https://remotive.com/api/remote-jobs?category=software-dev&limit=60", "remotive"),
+        ("https://remotive.com/api/remote-jobs?search=.net", "remotive"),
+        ("https://remotive.com/api/remote-jobs?search=c%23", "remotive"),
+        ("https://remotive.com/api/remote-jobs?category=software-dev&limit=80", "remotive"),
         ("https://www.arbeitnow.com/api/job-board-api", "arbeitnow"),
         ("https://remoteok.com/api", "remoteok"),
-        ("https://himalayas.app/jobs/api?limit=50", "himalayas"),
-        ("https://jobicy.com/api/v2/remote-jobs?count=40&industry=dev", "jobicy"),
+        ("https://himalayas.app/jobs/api?limit=80", "himalayas"),
+        ("https://jobicy.com/api/v2/remote-jobs?count=50&tag=dotnet", "jobicy"),
+        ("https://jobicy.com/api/v2/remote-jobs?count=50&industry=dev", "jobicy"),
     ]
     high_matches: list[dict[str, Any]] = []
     feed_counts: dict[str, int] = {}
+    seen_urls: set[str] = set()
 
     for url, source_name in feeds:
-        feed_counts[source_name] = 0
+        feed_counts.setdefault(source_name, 0)
         try:
             req = Request(url, headers={"User-Agent": "DailyJobApplyStudio/1.0"})
             with urlopen(req, timeout=20) as resp:
@@ -114,7 +118,7 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
         else:
             raw_jobs = data.get("jobs") or data.get("data") or []
 
-        for item in raw_jobs[:60]:
+        for item in raw_jobs[:80]:
             title = (item.get("title") or item.get("position") or item.get("jobTitle") or "").strip()
             company = (item.get("company_name") or item.get("company") or item.get("companyName") or "").strip()
             job_url = (item.get("url") or item.get("applicationLink") or "").strip()
@@ -123,8 +127,9 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
             tags = item.get("tags") or item.get("categories") or []
             skills_str = ", ".join(str(t) for t in tags if t)
 
-            if not title or not job_url:
+            if not title or not job_url or job_url in seen_urls:
                 continue
+            seen_urls.add(job_url)
 
             score, matched, missing = compute_job_match(profile, title, skills_str, desc)
             if score < min_score:
