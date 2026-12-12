@@ -369,6 +369,8 @@ class BrowserWorker:
                 "no_viewport": True,
                 "args": [
                     "--disable-blink-features=AutomationControlled",
+                    "--disable-dev-shm-usage",
+                    "--disable-gpu",
                     "--window-position=8,8",
                     "--window-size=1320,835",
                     "--hide-crash-restore-bubble",
