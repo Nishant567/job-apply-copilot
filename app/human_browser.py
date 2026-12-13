@@ -48,7 +48,7 @@ LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
     {"key": "shine", "label": "Shine.com", "login_url": "https://www.shine.com/myshine/login/", "domains": ("shine.com",), "auth_names": (), "group": "batch2"},
     # Batch 3 (5 Remote/Startup/IT Platforms)
     {"key": "uplers", "label": "Uplers", "login_url": "https://platform.uplers.com/", "domains": ("uplers.com",), "auth_names": (), "group": "batch3"},
-    {"key": "snaphunt", "label": "Snaphunt", "login_url": "https://snaphunt.com/jobseekers", "domains": ("snaphunt.com",), "auth_names": (), "group": "batch3"},
+    {"key": "snaphunt", "label": "Snaphunt", "login_url": "https://www.snaphunt.com/jobseeker", "domains": ("snaphunt.com",), "auth_names": (), "group": "batch3"},
     {"key": "foundit", "label": "Foundit (Monster)", "login_url": "https://www.foundit.in/rio/login", "domains": ("foundit.in",), "auth_names": (), "group": "batch3"},
     {"key": "timesjobs", "label": "TimesJobs", "login_url": "https://www.timesjobs.com/candidate/login.html", "domains": ("timesjobs.com",), "auth_names": (), "group": "batch3"},
     {"key": "wellfound", "label": "Wellfound", "login_url": "https://wellfound.com/login", "domains": ("wellfound.com",), "auth_names": (), "group": "batch3"},
@@ -389,10 +389,12 @@ class BrowserWorker:
     def _ensure_browser(self) -> Page:
         if self._context is not None and self._page is not None:
             try:
-                _ = self._page.url
-                return self._page
+                if not self._page.is_closed() and self._context.pages:
+                    self._page.evaluate("1")
+                    return self._page
             except Exception:
-                self._close_browser()
+                pass
+            self._close_browser()
 
         self._playwright = sync_playwright().start()
         headless = os.environ.get("HEADLESS_BROWSER", "").lower() in ("1", "true", "yes")

@@ -222,7 +222,7 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         key="snaphunt",
         label="Snaphunt",
         base_url="https://snaphunt.com",
-        login_url="https://snaphunt.com/jobseekers",
+        login_url="https://www.snaphunt.com/jobseeker",
         card_selector="div[class*='JobCard'], div.job-card, article",
         title_selector="a[href*='/jobs/'], h2 a, h3 a",
         company_selector="span[class*='company'], p[class*='company']",
