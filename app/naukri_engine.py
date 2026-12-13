@@ -495,9 +495,9 @@ def _resolve_chatbot_answer(q_text: str, profile: dict[str, Any]) -> str:
         if any(u in q for u in ("lac", "lakh", "lpa", "in numbers")):
             return "8"
         return exp_ctc
-    if any(k in q for k in ("current location", "preferred location", "which city", "currently based", "where are you located")):
+    if any(k in q for k in ("select the city", "city you are", "residing", "current location", "preferred location", "which city", "currently based", "where are you located")):
         return city
-    if any(k in q for k in ("comfortable relocating", "relocate", "immediate joiner", "available to join", "hybrid", "work from office", "noida", "gurgaon", "gurugram", "delhi", "flexible")):
+    if any(k in q for k in ("comfortable relocating", "willing to relocate", "relocate", "immediate joiner", "available to join", "hybrid", "work from office", "noida", "gurgaon", "gurugram", "delhi", "flexible")):
         return "Yes"
     if any(k in q for k in ("do you have experience", "are you proficient", "have you worked")) and any(t in q for t in (".net", "asp.net", "c#", "sql", "mvc", "web api")):
         return "Yes"

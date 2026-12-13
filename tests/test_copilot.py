@@ -759,6 +759,7 @@ class CopilotTests(unittest.TestCase):
         self.assertEqual(_resolve_chatbot_answer("What is your notice period in days?", dotnet_prof), "15")
         self.assertEqual(_resolve_chatbot_answer("What is your expected CTC in lacs?", dotnet_prof), "8")
         self.assertEqual(_resolve_chatbot_answer("Are you comfortable relocating to Noida?", dotnet_prof), "Yes")
+        self.assertEqual(_resolve_chatbot_answer("Please select the city you are currently residing or willing to relocate to", dotnet_prof), "Noida")
         self.assertEqual(_resolve_chatbot_answer("How many years of experience in SAP ABAP do you have?", dotnet_prof), "")
 
         # Persist & deduplicate missing questions cleanly
