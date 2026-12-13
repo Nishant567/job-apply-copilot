@@ -123,7 +123,7 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         title_selector="h2 a[href*='/job/'], a[href*='/job/'], h2 a, h3 a",
         company_selector="a[href*='/company/'], span[class*='company']",
         location_selector="span[class*='location']",
-        apply_selector="button:has-text('Apply now'), button:has-text('Apply'), button:has-text('Express Interest')",
+        apply_selector="button:has-text('Apply to this job'):visible, button:has-text('Apply now'):visible, button:has-text('Apply'), button:has-text('Express Interest')",
     ),
     "foundit": PlatformSpec(
         key="foundit",
@@ -639,9 +639,15 @@ def apply_platform_job(
 
     human_scroll(page, steps=2)
     apply_sel = spec.apply_selector if spec else "button:has-text('Apply'), a:has-text('Apply')"
-    btn = page.locator(apply_sel).first
+    candidates = page.locator(apply_sel)
+    btn = candidates.first
     try:
-        if not btn.is_visible(timeout=2500):
+        for ci in range(min(candidates.count(), 5)):
+            cand = candidates.nth(ci)
+            if cand.is_visible(timeout=600):
+                btn = cand
+                break
+        if not btn.is_visible(timeout=2000):
             db.update_job_status(job_id, "needs_human", f"Apply button not found on {portal_label}")
             return {"ok": False, "error": "Apply button not visible"}
     except Exception:
@@ -659,7 +665,14 @@ def apply_platform_job(
             human_click(page, btn)
         except Exception:
             pass
-    human_delay(2.0, 3.2)
+    human_delay(2.5, 3.8)
+    # Wait briefly if a portal modal shows an async loading spinner before rendering auth/apply form
+    try:
+        loader = target_page.locator("img[alt='App loader'], [role='dialog'] [class*='loader' i]").first
+        if loader.count() > 0 and loader.is_visible(timeout=400):
+            human_delay(1.8, 2.5)
+    except Exception:
+        pass
 
     # 1. Login / OTP gate triggered by Apply click
     post_login = is_login_wall(target_page)

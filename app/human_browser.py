@@ -245,8 +245,8 @@ def is_login_wall(page: Page) -> str | None:
         return "Portal redirected to Login page."
     try:
         modal = page.locator(
-            "[role='dialog'], .modal, [class*='login' i], form[name='login-form']"
-        ).filter(has_text=re.compile(r"sign in to apply|enter otp|one time password|login to apply|continue with google|mobile number", re.I)).first
+            "[role='dialog'], .modal, [class*='login' i], [class*='auth' i], form[name='login-form']"
+        ).filter(has_text=re.compile(r"sign in|log\s?in to|candidate login|continue with google|enter otp|one time password|mobile number", re.I)).first
         if modal.count() > 0 and modal.is_visible(timeout=600):
             return "Portal opened a Login / OTP modal on Apply."
     except Exception:

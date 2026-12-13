@@ -427,11 +427,19 @@ def _collect_unfilled_form_questions(page: Page) -> list[str]:
     """Collect visible empty form field labels/placeholders on external ATS pages for user review."""
     unfilled: list[str] = []
     try:
-        inputs = page.locator("input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='file']), select, textarea")
+        inputs = page.locator(
+            "input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='file']):not([type='search']), select, textarea"
+        )
         for idx in range(min(inputs.count(), 25)):
             el = inputs.nth(idx)
             try:
                 if not el.is_visible(timeout=250):
+                    continue
+                if (el.get_attribute("role") or "").lower() == "searchbox":
+                    continue
+                # Skip navbar/site-wide search inputs
+                in_nav_or_search = el.evaluate("e => Boolean(e.closest('header, nav, [role=\"search\"]'))")
+                if in_nav_or_search:
                     continue
                 val = (el.input_value(timeout=250) or "").strip()
                 if val:
@@ -442,6 +450,8 @@ def _collect_unfilled_form_questions(page: Page) -> list[str]:
                     or el.get_attribute("name")
                     or ""
                 ).strip()
+                if label.lower().startswith("search") or "search for jobs" in label.lower():
+                    continue
                 if label and label not in unfilled:
                     unfilled.append(label[:60])
             except Exception:
