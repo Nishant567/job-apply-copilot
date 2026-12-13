@@ -37,13 +37,15 @@ class DailyCloudScheduler:
         return dict(self.status)
 
     def run_once_now(self) -> dict[str, Any]:
-        """Execute one full cloud cycle safely using persisted container session."""
+        """Execute one full cloud cycle safely without ever hanging on interactive human prompts."""
         from cloud_runner import fetch_public_matching_jobs, send_daily_summary_email
         from app.contact_harvester import harvest_public_web_contacts, harvest_via_google_browser
         from app.gmail_engine import compute_human_email_delay, dispatch_single_email
         from app.linkedin_engine import run_linkedin_daily_batch, search_linkedin_hiring_posts, search_linkedin_people
-        from app.platforms_engine import run_multiplatform_daily_batch, search_all_platforms
+        from app.naukri_engine import run_naukri_daily_batch
+        from app.platforms_engine import search_all_platforms
 
+        today_ist = datetime.now(IST).strftime("%Y-%m-%d")
         profile = self.db.get_profile()
         high_matches, feed_counts = fetch_public_matching_jobs(self.db, profile)
         try:
@@ -51,42 +53,55 @@ class DailyCloudScheduler:
         except Exception as exc:
             harvest_report = {"found_emails": 0, "found_phones": 0, "error": str(exc)}
 
-        # If running in a container with Xvfb/Chrome, use the persistent logged-in BrowserWorker
-        portal_report: dict[str, Any] = {"ran": False, "reason": "Waiting for first browser sign-in"}
+        portal_report: dict[str, Any] = {"ran": False, "reason": "Browser task busy or skipped"}
         done_evt = threading.Event()
         all_portals = [
-            "naukri", "nexthire", "hirist", "apna", "glassdoor",
-            "workindia", "shine", "instahyre", "cutshort", "uplers",
-            "snaphunt", "foundit", "timesjobs", "naukrigulf",
+            "naukri", "hirist", "apna", "glassdoor", "shine",
+            "instahyre", "cutshort", "foundit", "timesjobs", "naukrigulf",
         ]
+
+        class _UnattendedWorkerProxy:
+            """Forwards progress/stop checks to BrowserWorker without blocking unattended cloud runs."""
+
+            def __init__(self, inner: BrowserWorker) -> None:
+                self.inner = inner
+                self.human_gates: list[str] = []
+
+            def set_progress(self, done: int, total: int, message: str = "") -> None:
+                self.inner.set_progress(done, total, message)
+
+            def should_stop(self) -> bool:
+                return self.inner.should_stop()
+
+            def wait_for_human(self, prompt: str) -> bool:
+                if prompt not in self.human_gates:
+                    self.human_gates.append(prompt)
+                return False
 
         def _cloud_browser_job(page, worker):
             nonlocal portal_report
+            proxy = _UnattendedWorkerProxy(worker)
             try:
                 p_sum = search_all_platforms(
                     page,
-                    worker,
+                    proxy,  # type: ignore[arg-type]
                     self.db,
                     platforms=all_portals,
                     max_per_platform=8,
                 )
-                p_app = run_multiplatform_daily_batch(
-                    page,
-                    worker,
-                    self.db,
-                    platforms=all_portals,
-                )
-                harvest_via_google_browser(page, worker, self.db, max_per_source=5)
-                l_posts = search_linkedin_hiring_posts(page, worker, self.db, max_posts=10)
-                search_linkedin_people(page, worker, self.db, max_people=7)
-                l_sent = run_linkedin_daily_batch(page, worker, self.db)
+                n_app = run_naukri_daily_batch(page, proxy, self.db)  # type: ignore[arg-type]
+                g_harv = harvest_via_google_browser(page, proxy, self.db, max_per_source=5)  # type: ignore[arg-type]
+                l_posts = search_linkedin_hiring_posts(page, proxy, self.db, max_posts=10)  # type: ignore[arg-type]
+                search_linkedin_people(page, proxy, self.db, max_people=7)  # type: ignore[arg-type]
+                l_sent = run_linkedin_daily_batch(page, proxy, self.db)  # type: ignore[arg-type]
                 portal_report = {
                     "ran": True,
                     "portals": p_sum,
-                    "portal_applied": p_app,
+                    "portal_applied": {"applied": int(n_app.get("applied") or 0)},
+                    "google_harvest": g_harv.get("found_emails", 0),
                     "linkedin_posts": l_posts,
                     "linkedin_sent": int(l_sent.get("sent") or 0),
-                    "human_gates": [],
+                    "human_gates": proxy.human_gates,
                 }
                 return portal_report
             finally:
@@ -119,6 +134,12 @@ class DailyCloudScheduler:
         send_daily_summary_email(
             profile, sent_count, sent_details, high_matches, feed_counts, errors, portal_report, harvest_report
         )
+        self.db.log_activity(
+            "cloud_scheduler",
+            "Daily Cloud Scheduler Run",
+            "success",
+            f"{today_ist} | sent={sent_count}, matches={len(high_matches)}",
+        )
         result = {
             "sent_count": sent_count,
             "high_matches": len(high_matches),
@@ -131,7 +152,14 @@ class DailyCloudScheduler:
         while not self._stop_event.is_set():
             now_ist = datetime.now(IST)
             today_str = now_ist.strftime("%Y-%m-%d")
-            if now_ist.hour >= self.target_hour_ist and self.last_run_date != today_str:
+            already_logged = any(
+                lg.get("channel") == "cloud_scheduler"
+                and lg.get("action") == "Daily Cloud Scheduler Run"
+                and lg.get("status") == "success"
+                and str(lg.get("details") or "").startswith(today_str)
+                for lg in self.db.list_logs(limit=40)
+            )
+            if now_ist.hour >= self.target_hour_ist and self.last_run_date != today_str and not already_logged:
                 self.last_run_date = today_str
                 self.status["last_run_date"] = today_str
                 try:

@@ -636,6 +636,43 @@ class CopilotTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_spaced_email_deobfuscation_and_cross_env_resume_fallback(self) -> None:
+        from app.config import RESUMES_DIR
+
+        emails = extract_hr_emails("Reach us at jobs @ acmecorp.io or info@nexthire-ai.com")
+        self.assertEqual(emails, ["jobs@acmecorp.io"])
+
+        sample_pdf = RESUMES_DIR / "test_cross_env_resume.pdf"
+        sample_pdf.write_bytes(b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n")
+        try:
+            self.db.update_profile(
+                {
+                    "email": "sender@gmail.com",
+                    "gmail_mode": "smtp",
+                    "gmail_app_password": "",
+                    "resume_path": "/home/runner/work/repo/data/resumes/test_cross_env_resume.pdf",
+                    "resume_name": "test_cross_env_resume.pdf",
+                }
+            )
+            eid = self.db.add_email_item(
+                {
+                    "recipient_email": "jobs@acmecorp.io",
+                    "company": "Acme",
+                    "role_title": ".NET Developer",
+                    "subject": "App",
+                    "body": "Body",
+                    "attachment_path": "/home/runner/work/repo/data/resumes/test_cross_env_resume.pdf",
+                    "status": "approved",
+                }
+            )
+            res = dispatch_single_email(self.db, eid)
+            # Should fail at missing SMTP password rather than missing Resume PDF
+            self.assertFalse(res["ok"])
+            self.assertNotIn("resume pdf is required", res["error"].lower())
+        finally:
+            if sample_pdf.exists():
+                sample_pdf.unlink()
+
 
 if __name__ == "__main__":
     unittest.main()

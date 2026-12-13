@@ -13,7 +13,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
-from .config import EMAIL_DELAY_RANGE
+from .config import EMAIL_DELAY_RANGE, RESUMES_DIR
 from .db import Database, now_local_str
 
 
@@ -173,6 +173,14 @@ def dispatch_single_email(
     sender_email = (profile.get("email") or "").strip()
     app_password = (profile.get("gmail_app_password") or "").strip()
     attachment = (item.get("attachment_path") or profile.get("resume_path") or "").strip()
+    if attachment and not Path(attachment).is_file():
+        alt = RESUMES_DIR / Path(attachment).name
+        if alt.is_file():
+            attachment = str(alt)
+    elif not attachment and (profile.get("resume_name") or "").strip():
+        alt = RESUMES_DIR / Path(str(profile["resume_name"])).name
+        if alt.is_file():
+            attachment = str(alt)
 
     if not attachment or not Path(attachment).is_file():
         err = "Resume PDF is required before sending Gmail applications. Please upload your Resume in Profile & Resume."

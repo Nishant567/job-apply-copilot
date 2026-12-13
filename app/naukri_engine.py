@@ -364,7 +364,8 @@ def apply_single_job(
         db.update_job_status(job_id, "applied", "Applied on Naukri")
         db.log_activity("naukri", f"Applied: {job['title']}", "success", job["company"])
         return {"ok": True, "status": "applied"}
-    return {"ok": False, "stopped": True}
+    db.update_job_status(job_id, "needs_human", "Naukri chatbot needs manual answer")
+    return {"ok": False, "stopped": bool(worker.should_stop())}
 
 
 def run_naukri_daily_batch(

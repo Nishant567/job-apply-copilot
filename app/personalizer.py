@@ -43,6 +43,8 @@ IGNORED_EMAIL_DOMAINS = {
     "python.org",
     "npmjs.com",
     "nuget.org",
+    "nexthire-ai.com",
+    "nexthireconsulting.com",
 }
 
 IGNORED_EMAIL_EXTENSIONS = (
@@ -246,8 +248,8 @@ def extract_hr_emails(text: str) -> list[str]:
     """Extract plausible recruiter/HR email addresses from a job description or social post."""
     if not text:
         return []
-    # Normalize common human obfuscations like "hr [at] company [dot] com"
-    normalized = re.sub(r"\s*(?:\[at\]|\(at\)|\{at\})\s*", "@", text, flags=re.IGNORECASE)
+    # Normalize common human obfuscations like "hr [at] company [dot] com" or "jobs @ company.com"
+    normalized = re.sub(r"\s*(?:\[at\]|\(at\)|\{at\}|@)\s*", "@", text, flags=re.IGNORECASE)
     normalized = re.sub(r"\s*(?:\[dot\]|\(dot\)|\{dot\})\s*", ".", normalized, flags=re.IGNORECASE)
     found: list[str] = []
     seen: set[str] = set()

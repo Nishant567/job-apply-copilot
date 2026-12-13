@@ -122,6 +122,11 @@ def _is_relevant_tech_post(profile: dict[str, Any], text: str, title: str = "", 
         if not any(sig in combined for sig in hiring_signals):
             return False
 
+    # Reject generic marketing site homepages carrying only generic info@ contact addresses
+    parsed_path = urlparse(url or "").path.strip("/")
+    if not parsed_path and not any(sig in combined for sig in ("send resume", "share resume", "apply now", "we are hiring", "we're hiring", "job opening")):
+        return False
+
     if any(
         kw in combined
         for kw in (".net", "dotnet", "asp.net", "c#", "software developer", "software engineer", "backend", "full stack", "fullstack", "web api", "sql server", "developer")
@@ -403,37 +408,114 @@ def _url_matches_source(url: str, source: str, query: str) -> bool:
 def harvest_hn_hiring_contacts(
     db: Database,
     profile: dict[str, Any] | None = None,
-    max_items: int = 25,
+    max_items: int = 40,
 ) -> tuple[int, list[str]]:
-    """Extract genuine .NET/C# employer hiring emails from Hacker News 'Who is hiring' comments."""
+    """Extract genuine .NET/C#/Backend employer hiring emails from official Ask HN 'Who is hiring?' threads."""
     prof = profile or db.get_profile()
     min_score = int(prof.get("min_naukri_match_score") or 60)
+    hdr = {"User-Agent": "DailyJobApplyStudio/1.0"}
+
+    # Locate the latest official "Ask HN: Who is hiring?" story threads so we skip candidate bio threads
+    story_ids: list[str] = []
     try:
-        resp = requests.get(
+        st_resp = requests.get(
             "https://hn.algolia.com/api/v1/search_by_date",
-            params={"query": '"c#" OR "asp.net" OR ".net" hiring', "tags": "comment", "hitsPerPage": 40},
-            headers={"User-Agent": "DailyJobApplyStudio/1.0"},
+            params={"query": "Ask HN: Who is hiring", "tags": "story", "hitsPerPage": 10},
+            headers=hdr,
             timeout=12,
         )
-        resp.raise_for_status()
-        hits = resp.json().get("hits") or []
+        st_resp.raise_for_status()
+        for s in st_resp.json().get("hits") or []:
+            st_title = (s.get("title") or "").lower()
+            if "who is hiring" in st_title and s.get("objectID"):
+                story_ids.append(str(s["objectID"]))
+                if len(story_ids) >= 2:
+                    break
     except Exception:
         return 0, []
+
+    hits: list[dict[str, Any]] = []
+    seen_oids: set[str] = set()
+    if story_ids:
+        for sid in story_ids[:1]:
+            for q in (".net", "C#", "asp.net", "backend", "sql"):
+                try:
+                    cm = requests.get(
+                        "https://hn.algolia.com/api/v1/search",
+                        params={"query": q, "tags": f"comment,story_{sid}", "hitsPerPage": 25},
+                        headers=hdr,
+                        timeout=12,
+                    )
+                    cm.raise_for_status()
+                    for h in cm.json().get("hits") or []:
+                        oid = str(h.get("objectID") or "")
+                        if oid and oid not in seen_oids:
+                            seen_oids.add(oid)
+                            hits.append(h)
+                except Exception:
+                    continue
+    else:
+        try:
+            resp = requests.get(
+                "https://hn.algolia.com/api/v1/search_by_date",
+                params={"query": "dotnet hiring", "tags": "comment", "hitsPerPage": 40},
+                headers=hdr,
+                timeout=12,
+            )
+            resp.raise_for_status()
+            hits = resp.json().get("hits") or []
+        except Exception:
+            return 0, []
 
     queued_emails: list[str] = []
     for h in hits[:max_items]:
         raw_html = h.get("comment_text") or ""
-        if not raw_html or "@" not in raw_html:
+        if not raw_html or ("@" not in raw_html and "[at]" not in raw_html.lower() and "(at)" not in raw_html.lower()):
             continue
         txt = BeautifulSoup(raw_html, "html.parser").get_text(" ", strip=True)
         low = txt.lower()
-        # Exclude job-seeker 'Who wants to be hired?' posts
-        if any(bad in low for bad in ("willing to relocate", "seeking work", "looking for my next", "available for hire", "hireme@", "seeking full-time", "resume:")):
+        # Exclude job-seeker 'Who wants to be hired?' posts and reply spam
+        if any(
+            bad in low
+            for bad in (
+                "willing to relocate",
+                "technologies:",
+                "seeking work",
+                "looking for my next",
+                "available for hire",
+                "hireme@",
+                "seeking full-time",
+                "resume:",
+                "i have something for you",
+            )
+        ):
             continue
-        if not re.search(r"(?:^|\W)(?:\.net|c#|asp\.net|dotnet)(?:\W|$)", low):
+        has_dotnet = bool(re.search(r"(?:^|\W)(?:\.net|c#|asp\.net|dotnet)(?:\W|$)", low))
+        has_backend = any(k in low for k in ("backend", "full-stack", "fullstack", "full stack", "sql server", "azure"))
+        if not (has_dotnet or has_backend):
             continue
-        # Skip strictly US/EU onsite-only roles unless Remote or India is explicitly supported
-        if any(o in low for o in ("onsite", "on-site")) and not any(r in low for r in ("fully remote", "remote (india", "remote worldwide", "remote anywhere", "india")):
+        # Skip strictly US/UK/EU-only roles unless Worldwide, Global, Anywhere, or India is explicitly supported
+        globally_open = any(r in low for r in ("worldwide", "anywhere", "global", "remote (india", "india", "visa sponsorship"))
+        us_eu_locked = any(
+            loc_tag in low
+            for loc_tag in (
+                "us only",
+                "usa only",
+                "u.s. only",
+                "u.s. citizens",
+                "us work authorization",
+                "100% us remote",
+                "remote (us)",
+                "remote - us",
+                "los angeles only",
+                "new york only",
+                "san francisco only",
+                "onsite",
+                "on-site",
+                "in-person",
+            )
+        )
+        if us_eu_locked and not globally_open:
             continue
         emails = extract_hr_emails(txt)
         emails = [e for e in emails if not e.startswith(("hireme@", "me@"))]
@@ -467,7 +549,7 @@ def harvest_hn_hiring_contacts(
             company=company,
             role_title=role_title,
             matched_skills=matched,
-            job_context="your hiring comment on Hacker News",
+            job_context="your hiring post on Hacker News",
         )
         db.add_email_item(
             {
@@ -478,7 +560,7 @@ def harvest_hn_hiring_contacts(
                 "subject": subj,
                 "body": body,
                 "attachment_path": prof.get("resume_path", ""),
-                "status": "approved" if score >= min_score else "pending_review",
+                "status": "approved" if (score >= min_score or has_dotnet) else "pending_review",
             }
         )
         if emails[0] not in queued_emails:

@@ -96,10 +96,12 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
     """Fetch jobs from free public JSON & RSS feeds (no login/CAPTCHA) and score them."""
     min_score = int(profile.get("min_naukri_match_score") or 60)
     json_feeds = [
+        ("https://himalayas.app/jobs/api/search?q=dotnet", "himalayas"),
+        ("https://himalayas.app/jobs/api/search?q=asp.net", "himalayas"),
+        ("https://himalayas.app/jobs/api/search?q=csharp", "himalayas"),
         ("https://remotive.com/api/remote-jobs?category=software-dev&limit=80", "remotive"),
         ("https://remoteok.com/api", "remoteok"),
-        ("https://himalayas.app/jobs/api?limit=80", "himalayas"),
-        ("https://jobicy.com/api/v2/remote-jobs?count=50&industry=dev", "jobicy"),
+        ("https://www.arbeitnow.com/api/job-board-api", "arbeitnow"),
     ]
     rss_feeds = [
         ("https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss", "weworkremotely"),
@@ -108,18 +110,19 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
     high_matches: list[dict[str, Any]] = []
     feed_counts: dict[str, int] = {}
     seen_urls: set[str] = set()
+    detail_fetches = [0]
     hdr = {"User-Agent": "DailyJobApplyStudio/1.0"}
 
     def _consider_job(title: str, company: str, job_url: str, location: str, desc: str, skills_str: str, source_name: str) -> None:
         if not title or not job_url or job_url in seen_urls:
             return
         seen_urls.add(job_url)
-        loc_low = (location or "").lower()
+        loc_title_low = f"{location or ''} {title or ''}".lower()
         # Skip remote jobs strictly locked to Americas/Europe only (keep India, Worldwide, Remote, UAE)
         if (
-            loc_low
-            and any(r in loc_low for r in ("usa only", "us only", "latam", "brazil", "mexico", "europe only", "europe", "uk only", "canada only"))
-            and not any(ok in loc_low for ok in ("india", "worldwide", "anywhere", "global"))
+            loc_title_low
+            and any(r in loc_title_low for r in ("usa only", "us only", "u.s. only", "(latam)", "latam", "brazil", "mexico", "europe only", "uk only", "canada only", "united states", ", us)", "los angeles only", "programista"))
+            and not any(ok in loc_title_low for ok in ("india", "worldwide", "anywhere", "global"))
         ):
             return
 
@@ -128,6 +131,15 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
             return
 
         hr_emails = extract_hr_emails(desc)
+        if not hr_emails and score >= 70 and job_url.startswith(("https://weworkremotely.com/", "https://himalayas.app/")) and detail_fetches[0] < 6:
+            detail_fetches[0] += 1
+            try:
+                page_resp = requests.get(job_url, headers=hdr, timeout=8)
+                if page_resp.ok:
+                    page_txt = BeautifulSoup(page_resp.text, "html.parser").get_text(" ", strip=True)
+                    hr_emails = extract_hr_emails(page_txt)
+            except Exception:
+                pass
         hr_email = hr_emails[0] if hr_emails else ""
         job_id = db.upsert_job(
             {
@@ -196,7 +208,11 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
             title = (item.get("title") or item.get("position") or item.get("jobTitle") or "").strip()
             company = (item.get("company_name") or item.get("company") or item.get("companyName") or "").strip()
             job_url = (item.get("url") or item.get("applicationLink") or "").strip()
-            location = (item.get("candidate_required_location") or item.get("location") or item.get("jobGeo") or "Remote").strip()
+            raw_loc = item.get("candidate_required_location") or item.get("locationRestrictions") or item.get("location") or item.get("jobGeo") or "Remote"
+            if isinstance(raw_loc, list):
+                location = ", ".join(str(x) for x in raw_loc if x) or "Remote"
+            else:
+                location = str(raw_loc).strip() or "Remote"
             raw_desc = (item.get("description") or item.get("jobDescription") or item.get("jobExcerpt") or "").strip()
             desc = BeautifulSoup(raw_desc, "html.parser").get_text(" ", strip=True) if "<" in raw_desc else raw_desc
             tags = item.get("tags") or item.get("categories") or []
