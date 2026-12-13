@@ -8,7 +8,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.request import ProxyHandler, Request, build_opener
 
 _OPENER = build_opener(ProxyHandler({}))
@@ -113,12 +113,26 @@ class CopilotTests(unittest.TestCase):
         s_short, _, _ = compute_job_match(long_profile, ".Net Developer", "", "HyTechPro Noida")
         self.assertGreaterEqual(s_short, 70)
 
+        # Unversioned skill aliases ('ASP.NET Core 8' -> 'ASP.NET Core', 'SQL Server 2022' -> 'SQL Server', 'EF Core 8' -> 'Entity Framework')
+        s_alias, m_alias, _ = compute_job_match(
+            long_profile,
+            "Senior .NET Developer",
+            "ASP.NET Core, SQL Server, Entity Framework Core",
+            "We need a .NET developer building Web APIs with SQL Server and Entity Framework.",
+        )
+        self.assertGreaterEqual(s_alias, 65)
+        self.assertIn("ASP.NET Core 8", m_alias)
+        self.assertIn("SQL Server 2022", m_alias)
+        self.assertIn("EF Core 8", m_alias)
+
         # Unrelated QA Engineer or Demo Engineer titles should not falsely pass 60% high-match filter
         s_qa, _, _ = compute_job_match(long_profile, "Lead QA Engineer (AI Voice)", "Azure DevOps, JavaScript, TypeScript", "")
         self.assertLess(s_qa, 60)
         s_demo, _, _ = compute_job_match(long_profile, "Staff Demo Engineer", "JavaScript, TypeScript, CI/CD", "")
         self.assertLess(s_demo, 60)
-        self.assertEqual(extract_hr_emails("Contact contact@dotnetfoundation.org or hr@dotnetcompany.in"), ["hr@dotnetcompany.in"])
+        self.assertEqual(extract_hr_emails("Contact contact@dotnetfoundation.org, hiringaccommodation@mozilla.com or hr@dotnetcompany.in"), ["hr@dotnetcompany.in"])
+        s_rails, _, _ = compute_job_match(long_profile, "Tech Lead Full-Stack Rails Engineer", "REST APIs, CI/CD, JavaScript", "Building Rails services.")
+        self.assertLess(s_rails, 60)
 
     def test_linkedin_personalization_limits_and_roles(self) -> None:
         self.assertEqual(classify_linkedin_role("Senior Technical Recruiter at Razorpay"), "recruiter")
@@ -177,6 +191,13 @@ class CopilotTests(unittest.TestCase):
         self.assertNotIn("CI, CD", body_clean)
         self.assertIn("CI/CD", body_clean)
         self.assertNotIn("3 years of hands-on experience", body_clean)
+        # Ensure LinkedIn outreach never uses stiff 'your organization' when company is blank
+        _, blank_li_msg = compose_linkedin_outreach(self.profile, "Karan", "Recruiter", "")
+        self.assertNotIn("your organization", blank_li_msg)
+        asp_note, _ = compose_linkedin_outreach(
+            {**self.profile, "target_role": "ASP.NET Core Developer"}, "Rahul", "Manager", "Razorpay", is_existing_connection=True
+        )
+        self.assertIn("an ASP.NET", asp_note)
 
     def test_gmail_requires_resume_pdf_and_naukri_filters_high_match(self) -> None:
         from app.naukri_engine import run_naukri_daily_batch
@@ -371,6 +392,18 @@ class CopilotTests(unittest.TestCase):
                 "status": "approved",
             }
         )
+        # Unapproved pending_review drafts must NOT be auto-sent by unattended cloud runs
+        self.db.add_email_item(
+            {
+                "recipient_email": "lowmatch@unreviewed.in",
+                "company": "UnreviewedCo",
+                "role_title": "Other Role",
+                "subject": "Application",
+                "body": "Hello",
+                "attachment_path": str(resume_file),
+                "status": "pending_review",
+            }
+        )
         with patch("smtplib.SMTP_SSL") as mock_smtp:
             res = run_daily_cloud_cycle(
                 db=self.db, skip_feeds=True, no_delay=True, send_summary=True
@@ -451,7 +484,7 @@ class CopilotTests(unittest.TestCase):
         self.assertEqual(meta["emails"], ["hr.noida@dotnetlabs.in"])
         self.assertEqual(meta["phones"], ["+91 9811223344"])
 
-        # Harvest via mocked search results across NextHire, Hirist, Apna, Glassdoor, LinkedIn & Instagram
+        # Harvest via mocked search results: generic Naukri spam must be rejected for site:linkedin queries
         fake_results = [
             {
                 "title": "NextHire - Hiring .NET Developer",
@@ -462,6 +495,11 @@ class CopilotTests(unittest.TestCase):
                 "title": "Instagram Video - IT Hiring",
                 "url": "https://www.instagram.com/reel/DemoReel99/",
                 "snippet": "Hiring C# / .NET Software Developer. Email resume@instahire.co.in",
+            },
+            {
+                "title": "131522 Hiring Jobs on Naukri",
+                "url": "https://www.naukri.com/hiring-jobs",
+                "snippet": "Generic fallback spam spam@naukri-promo.in",
             },
         ]
         with patch("app.contact_harvester._search_bing_rss", return_value=fake_results), patch(
@@ -477,6 +515,28 @@ class CopilotTests(unittest.TestCase):
         queued_addrs = {e["recipient_email"] for e in queued}
         self.assertIn("careers@nexthireclient.in", queued_addrs)
         self.assertIn("resume@instahire.co.in", queued_addrs)
+        self.assertNotIn("spam@naukri-promo.in", queued_addrs)
+
+        # HN Algolia hiring comments must drop 'wants to be hired' seekers and keep real employers
+        from app.contact_harvester import harvest_hn_hiring_contacts
+        fake_hn = MagicMock()
+        fake_hn.raise_for_status = lambda: None
+        fake_hn.json.return_value = {
+            "hits": [
+                {
+                    "objectID": "101",
+                    "comment_text": "Location: London | Willing to relocate: No | Technologies: C#, ASP.NET | Email: hireme@dev.co",
+                },
+                {
+                    "objectID": "102",
+                    "comment_text": "CloudFin | Senior .NET Core Developer | Remote (India/Global) | Send CV to hiring@cloudfin.io",
+                },
+            ]
+        }
+        with patch("app.contact_harvester.requests.get", return_value=fake_hn):
+            hn_cnt, hn_ems = harvest_hn_hiring_contacts(self.db, self.profile)
+        self.assertEqual(hn_cnt, 1)
+        self.assertEqual(hn_ems, ["hiring@cloudfin.io"])
 
     def test_search_all_platforms_survives_single_portal_timeout(self) -> None:
         from unittest.mock import MagicMock

@@ -17,9 +17,12 @@ import json
 import os
 import smtplib
 import time
+import xml.etree.ElementTree as ET
 from email.message import EmailMessage
 from typing import Any
-from urllib.request import Request, urlopen
+
+import requests
+from bs4 import BeautifulSoup
 
 from app.config import DATA_DIR, RESUMES_DIR, ensure_directories
 from app.contact_harvester import build_google_search_url, build_harvest_queries, harvest_public_web_contacts
@@ -89,28 +92,97 @@ def _hydrate_profile_from_env(db: Database) -> dict[str, Any]:
 
 
 def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Fetch jobs from free public feeds (no login/CAPTCHA) and score them."""
+    """Fetch jobs from free public JSON & RSS feeds (no login/CAPTCHA) and score them."""
     min_score = int(profile.get("min_naukri_match_score") or 60)
-    feeds = [
-        ("https://remotive.com/api/remote-jobs?search=.net", "remotive"),
-        ("https://remotive.com/api/remote-jobs?search=c%23", "remotive"),
+    json_feeds = [
         ("https://remotive.com/api/remote-jobs?category=software-dev&limit=80", "remotive"),
-        ("https://www.arbeitnow.com/api/job-board-api", "arbeitnow"),
         ("https://remoteok.com/api", "remoteok"),
         ("https://himalayas.app/jobs/api?limit=80", "himalayas"),
-        ("https://jobicy.com/api/v2/remote-jobs?count=50&tag=dotnet", "jobicy"),
         ("https://jobicy.com/api/v2/remote-jobs?count=50&industry=dev", "jobicy"),
+    ]
+    rss_feeds = [
+        ("https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss", "weworkremotely"),
+        ("https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss", "weworkremotely"),
     ]
     high_matches: list[dict[str, Any]] = []
     feed_counts: dict[str, int] = {}
     seen_urls: set[str] = set()
+    hdr = {"User-Agent": "DailyJobApplyStudio/1.0"}
 
-    for url, source_name in feeds:
+    def _consider_job(title: str, company: str, job_url: str, location: str, desc: str, skills_str: str, source_name: str) -> None:
+        if not title or not job_url or job_url in seen_urls:
+            return
+        seen_urls.add(job_url)
+        loc_low = (location or "").lower()
+        # Skip remote jobs strictly locked to Americas/Europe only (keep India, Worldwide, Remote, UAE)
+        if (
+            loc_low
+            and any(r in loc_low for r in ("usa only", "us only", "latam", "brazil", "mexico", "europe only", "europe", "uk only", "canada only"))
+            and not any(ok in loc_low for ok in ("india", "worldwide", "anywhere", "global"))
+        ):
+            return
+
+        score, matched, missing = compute_job_match(profile, title, skills_str, desc)
+        if score < min_score:
+            return
+
+        hr_emails = extract_hr_emails(desc)
+        hr_email = hr_emails[0] if hr_emails else ""
+        job_id = db.upsert_job(
+            {
+                "source": source_name,
+                "title": title,
+                "company": company,
+                "location": location or "Remote",
+                "skills_found": skills_str,
+                "matched_skills": ", ".join(matched),
+                "missing_skills": ", ".join(missing),
+                "match_score": score,
+                "job_url": job_url,
+                "apply_type": "gmail_email" if hr_email else "company_site",
+                "hr_email": hr_email,
+                "description": desc[:4000],
+                "status": "discovered",
+            }
+        )
+        if hr_email:
+            subj, body = compose_human_email(
+                profile,
+                recipient_name="",
+                company=company,
+                role_title=title,
+                matched_skills=matched,
+            )
+            db.add_email_item(
+                {
+                    "job_id": job_id,
+                    "recipient_email": hr_email,
+                    "company": company,
+                    "role_title": title,
+                    "subject": subj,
+                    "body": body,
+                    "attachment_path": profile.get("resume_path", ""),
+                    "status": "approved",
+                }
+            )
+        feed_counts[source_name] += 1
+        high_matches.append(
+            {
+                "source": source_name,
+                "title": title,
+                "company": company,
+                "score": score,
+                "url": job_url,
+                "hr_email": hr_email,
+            }
+        )
+
+    for url, source_name in json_feeds:
         feed_counts.setdefault(source_name, 0)
         try:
-            req = Request(url, headers={"User-Agent": "DailyJobApplyStudio/1.0"})
-            with urlopen(req, timeout=20) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            resp = requests.get(url, headers=hdr, timeout=15)
+            resp.raise_for_status()
+            data = resp.json()
         except Exception:
             continue
 
@@ -124,72 +196,31 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
             company = (item.get("company_name") or item.get("company") or item.get("companyName") or "").strip()
             job_url = (item.get("url") or item.get("applicationLink") or "").strip()
             location = (item.get("candidate_required_location") or item.get("location") or item.get("jobGeo") or "Remote").strip()
-            loc_low = location.lower()
-            # Skip remote jobs strictly locked to Americas/Europe only (keep India, Worldwide, Remote, UAE)
-            if loc_low and any(r in loc_low for r in ("usa only", "us only", "latam", "brazil", "mexico", "europe only", "uk only", "canada only")) and not any(ok in loc_low for ok in ("india", "worldwide", "anywhere", "global")):
-                continue
-            desc = (item.get("description") or item.get("jobDescription") or item.get("jobExcerpt") or "").strip()
+            raw_desc = (item.get("description") or item.get("jobDescription") or item.get("jobExcerpt") or "").strip()
+            desc = BeautifulSoup(raw_desc, "html.parser").get_text(" ", strip=True) if "<" in raw_desc else raw_desc
             tags = item.get("tags") or item.get("categories") or []
             skills_str = ", ".join(str(t) for t in tags if t)
+            _consider_job(title, company, job_url, location, desc, skills_str, source_name)
 
-            if not title or not job_url or job_url in seen_urls:
-                continue
-            seen_urls.add(job_url)
+    for rss_url, source_name in rss_feeds:
+        feed_counts.setdefault(source_name, 0)
+        try:
+            resp = requests.get(rss_url, headers=hdr, timeout=15)
+            resp.raise_for_status()
+            root = ET.fromstring(resp.text)
+        except Exception:
+            continue
 
-            score, matched, missing = compute_job_match(profile, title, skills_str, desc)
-            if score < min_score:
-                continue
-
-            hr_emails = extract_hr_emails(desc)
-            hr_email = hr_emails[0] if hr_emails else ""
-            job_id = db.upsert_job(
-                {
-                    "source": source_name,
-                    "title": title,
-                    "company": company,
-                    "location": location,
-                    "skills_found": skills_str,
-                    "matched_skills": ", ".join(matched),
-                    "missing_skills": ", ".join(missing),
-                    "match_score": score,
-                    "job_url": job_url,
-                    "apply_type": "gmail_email" if hr_email else "company_site",
-                    "hr_email": hr_email,
-                    "description": desc[:4000],
-                    "status": "discovered",
-                }
-            )
-            if hr_email:
-                subj, body = compose_human_email(
-                    profile,
-                    recipient_name="",
-                    company=company,
-                    role_title=title,
-                    matched_skills=matched,
-                )
-                db.add_email_item(
-                    {
-                        "job_id": job_id,
-                        "recipient_email": hr_email,
-                        "company": company,
-                        "role_title": title,
-                        "subject": subj,
-                        "body": body,
-                        "attachment_path": profile.get("resume_path", ""),
-                        "status": "approved",
-                    }
-                )
-            feed_counts[source_name] += 1
-            high_matches.append(
-                {
-                    "source": source_name,
-                    "title": title,
-                    "company": company,
-                    "score": score,
-                    "url": job_url,
-                    "hr_email": hr_email,
-                }
-            )
+        for it in root.findall(".//item"):
+            raw_title = (it.findtext("title") or "").strip()
+            company, title = (raw_title.split(":", 1) + [""])[:2] if ":" in raw_title else ("", raw_title)
+            title = title.strip() or raw_title
+            company = company.strip()
+            job_url = (it.findtext("link") or "").strip()
+            region = (it.findtext("region") or "Remote").strip()
+            raw_desc = (it.findtext("description") or "").strip()
+            desc = BeautifulSoup(raw_desc, "html.parser").get_text(" ", strip=True) if "<" in raw_desc else raw_desc
+            _consider_job(title, company, job_url, region, desc, "", source_name)
 
     high_matches.sort(key=lambda j: j["score"], reverse=True)
     return high_matches, feed_counts
@@ -408,7 +439,7 @@ def run_daily_cloud_cycle(
     remaining = usage["gmail"]["remaining"]
     candidates = [
         e for e in database.list_emails(limit=50)
-        if e["status"] in ("approved", "pending_review")
+        if e["status"] == "approved"
     ][:remaining]
 
     sent_count = 0

@@ -75,6 +75,13 @@ IGNORED_EMAIL_PREFIXES = (
     "support",
     "helpdesk",
     "feedback",
+    "accommodation",
+    "hiringaccommodation",
+    "accessibility",
+    "diversity",
+    "eeo",
+    "gdpr",
+    "compliance",
 )
 
 
@@ -94,6 +101,54 @@ def parse_skills(raw: str) -> list[str]:
     return result
 
 
+_SKILL_ALIASES: dict[str, tuple[str, ...]] = {
+    "asp.net core": ("asp.net core", "asp.net", "aspnet core"),
+    ".net": (".net", ".net core", "dotnet"),
+    "ef core": ("ef core", "entity framework", "entity framework core"),
+    "sql server": ("sql server", "mssql", "t-sql"),
+    "rest apis": ("rest api", "restful", "rest apis"),
+    "azure app services": ("azure app service", "azure"),
+    "azure devops": ("azure devops", "azure"),
+    "ci/cd": ("ci/cd", "cicd", "ci cd"),
+    "html5": ("html5", "html"),
+    "css3": ("css3", "css"),
+    "bootstrap": ("bootstrap",),
+}
+
+
+def _skill_matches_haystack(skill: str, haystack: str) -> bool:
+    """Match a skill accurately, including unversioned forms like 'ASP.NET Core 8' -> 'ASP.NET Core'."""
+    s_low = skill.strip().lower()
+    if not s_low:
+        return False
+
+    candidates = [s_low]
+    # Strip trailing major version (e.g. 'SQL Server 2022' -> 'SQL Server', '.NET 8' -> '.NET')
+    base = re.sub(r"\s+\d+(?:\.\d+)?$", "", s_low).strip()
+    if base and base != s_low:
+        candidates.append(base)
+    base_joined = re.sub(r"(?<=[a-z])\d+$", "", s_low)
+    if base_joined and base_joined not in candidates:
+        candidates.append(base_joined)
+
+    for alias_key, alias_vals in _SKILL_ALIASES.items():
+        if s_low == alias_key or base == alias_key or s_low.startswith(alias_key):
+            for av in alias_vals:
+                if av not in candidates:
+                    candidates.append(av)
+
+    for cand in candidates:
+        if len(cand) <= 3 and cand.isalnum():
+            if re.search(rf"(?<![a-z0-9]){re.escape(cand)}(?![a-z0-9])", haystack):
+                return True
+        elif cand in (".net", "c#"):
+            if re.search(rf"(?<![a-z0-9]){re.escape(cand)}(?![a-z0-9])", haystack):
+                return True
+        elif cand in haystack:
+            return True
+    return False
+
+
 def compute_job_match(
     profile: dict[str, Any],
     title: str,
@@ -109,14 +164,7 @@ def compute_job_match(
     missing: list[str] = []
 
     for skill in user_skills:
-        s_low = skill.lower()
-        # Match whole token when short (e.g., Go, C, R, AI) to avoid false hits
-        if len(s_low) <= 3 and s_low.isalnum():
-            pattern = rf"(?<![a-z0-9]){re.escape(s_low)}(?![a-z0-9])"
-            is_match = bool(re.search(pattern, haystack))
-        else:
-            is_match = s_low in haystack
-        if is_match:
+        if _skill_matches_haystack(skill, haystack):
             matched.append(skill)
         else:
             missing.append(skill)
@@ -145,9 +193,17 @@ def compute_job_match(
             "python",
             "java ",
             "ruby",
+            "rails",
+            "react",
             "golang",
             "demo engineer",
             "solutions engineer",
+            "perception engineer",
+            "vehicle",
+            "machine learning",
+            "mlops",
+            "flutter",
+            "react native",
         )
     )
 
@@ -155,13 +211,17 @@ def compute_job_match(
         tok for tok in re.split(r"[\s,/+-]+", target_role)
         if len(tok) > 1 and tok not in ("developer", "engineer", "software")
     ]
+    is_dotnet_profile = any(k in target_role for k in (".net", "asp.net", "dotnet", "c#"))
+    has_dotnet_anywhere = bool(
+        re.search(r"(?:^|\W)(?:\.net|asp\.net|dotnet|c#|ef core|entity framework|blazor|dapper|linq)(?:\W|$)", haystack)
+    )
     if has_dotnet_in_title:
         role_score = 35.0
         # Short job-portal cards (e.g. Indeed/WorkIndia) often omit skills in snippet;
         # a direct .NET title match is still a strong candidate.
-        if len(matched) == 0 and len(haystack.strip()) < 160:
-            skill_score = 40.0
-    elif any(k in haystack for k in (".net", "asp.net", "dotnet", "c#")):
+        if len(matched) <= 2 and len(haystack.strip()) < 160:
+            skill_score = max(skill_score, 40.0)
+    elif has_dotnet_anywhere:
         role_score = 25.0
     elif role_tokens:
         role_hits = sum(1 for tok in role_tokens if tok in title_low or tok in haystack)
@@ -176,6 +236,9 @@ def compute_job_match(
         skill_score = min(skill_score, 35.0)
 
     total = max(5, min(99, round(skill_score + role_score)))
+    # Prevent unrelated non-.NET roles (e.g. Rails/React/Staff Infra) from passing 60% just via JS/CI/CD/REST keywords
+    if is_dotnet_profile and not has_dotnet_anywhere:
+        total = min(total, 54)
     return total, matched, missing
 
 
@@ -357,16 +420,17 @@ def compose_human_email(
 
     first_name = recipient_name.strip().split()[0] if recipient_name.strip() else ""
     if first_name and first_name.lower() not in ("team", "hr", "hiring", "recruiter", "sir", "madam"):
-        greeting = random.choice([f"Dear {first_name},", f"Hi {first_name},"])
+        greeting = random.choice([f"Hi {first_name},", f"Hello {first_name},", f"Dear {first_name},"])
     elif company_clean:
-        greeting = random.choice([f"Dear {company_clean} Team,", f"Dear Hiring Team at {company_clean},"])
+        greeting = random.choice([f"Hi {company_clean} Team,", f"Dear {company_clean} Hiring Team,"])
     else:
-        greeting = random.choice(["Dear Hiring Team,", "Dear Sir/Ma'am,"])
+        greeting = random.choice(["Hi Hiring Team,", "Dear Hiring Team,"])
 
     if company_clean:
         subjects = [
-            f"Application for {target_opening} Role at {company_clean} — {full_name}",
-            f"{target_opening} Application – {company_clean} | {full_name}",
+            f"Application for {target_opening} at {company_clean} — {full_name}",
+            f"{target_opening} Role – {company_clean} | {full_name}",
+            f"{target_opening} Application ({company_clean}) — {full_name}",
         ]
     else:
         subjects = [
@@ -375,22 +439,31 @@ def compose_human_email(
         ]
     subject = random.choice(subjects)
 
-    ctx_clean = re.sub(r"^(?:Specifically,?\s*|I came across\s*)", "", (job_context or "").strip(), flags=re.IGNORECASE).strip()
+    ctx_clean = re.sub(
+        r"^(?:Specifically,?\s*|I came across\s*|I saw\s*|I noticed\s*|I found\s*)",
+        "",
+        (job_context or "").strip(),
+        flags=re.IGNORECASE,
+    ).strip().rstrip(".")
     if company_clean and ctx_clean:
-        opener = f"I am writing to express my strong interest in the {target_opening} opportunity at {company_clean} after coming across {ctx_clean.rstrip('.')}."
+        openers = [
+            f"I saw {ctx_clean} for the {target_opening} opening at {company_clean} and wanted to send my resume over directly.",
+            f"I came across {ctx_clean} regarding the {target_opening} role at {company_clean}—my backend experience aligns closely with what your team is hiring for.",
+        ]
+        opener = random.choice(openers)
     elif company_clean:
         openers = [
-            f"I am writing to express my strong interest in joining the engineering team at {company_clean} for the {target_opening} role.",
-            f"I noticed the {target_opening} opening at {company_clean} and wanted to reach out directly with my profile and resume.",
+            f"I'm reaching out regarding the {target_opening} opening at {company_clean} and wanted to share my profile directly.",
+            f"I noticed {company_clean} is hiring for a {target_opening} and felt my production experience would be a strong fit for the team.",
         ]
         opener = random.choice(openers)
     elif ctx_clean:
-        opener = f"I am writing to express my interest in {target_opening} opportunities after coming across {ctx_clean.rstrip('.')}."
+        opener = f"I came across {ctx_clean} for a {target_opening} role and wanted to share my resume directly for consideration."
     else:
-        opener = f"I am writing to explore {target_opening} opportunities with your engineering team and share my resume for consideration."
+        opener = f"I'm reaching out regarding {target_opening} opportunities on your engineering team and wanted to share my resume directly."
 
     exp_clean = exp.rstrip("+").strip()
-    exp_phrase = f" with {exp_clean}+ years of hands-on experience" if exp_clean else ""
+    exp_phrase = f" with {exp_clean}+ years of production experience" if exp_clean else ""
     has_exp_in_summary = bool(summary and re.search(r"\b\d+\+?\s*years?\b", summary, re.IGNORECASE))
 
     def _article(phrase: str) -> str:
@@ -398,16 +471,15 @@ def compose_human_email(
         return "an" if first_ch in ("a", "e", "i", "o") else "a"
 
     if summary and has_exp_in_summary:
-        # Avoid repeating years of experience when the user's highlight already states it
         pitch = (
-            f"I work as {_article(summary)} {summary}"
+            f"I'm {_article(summary)} {summary}"
             if summary.lower().startswith(("asp.net", ".net", "software", "full", "backend", "senior"))
             else f"As {_article(raw_target)} {raw_target}, {summary}"
         )
     elif summary:
-        pitch = f"As {_article(raw_target)} {raw_target}{exp_phrase}, I specialize in building scalable, high-performance systems with clean architecture. {summary}"
+        pitch = f"I'm {_article(raw_target)} {raw_target}{exp_phrase}, focused on clean architecture, reliable APIs, and database performance. {summary}"
     else:
-        pitch = f"As {_article(raw_target)} {raw_target}{exp_phrase}, I specialize in building scalable, high-performance applications with clean architecture and reliable database design."
+        pitch = f"I'm {_article(raw_target)} {raw_target}{exp_phrase}, focused on building scalable backend services, clean APIs, and high-throughput SQL databases."
 
     body_lines = [greeting, "", opener, "", pitch]
 
@@ -416,10 +488,11 @@ def compose_human_email(
         body_lines.extend(["", "Key technical competencies:", ""])
         body_lines.extend(bullets)
 
-    body_lines.extend([
-        "",
-        "I have attached my resume for your review and would welcome the opportunity to discuss how my background aligns with your team's goals. Please feel free to reach out via email or phone:",
-    ])
+    closings_cta = [
+        "I've attached my resume for a quick look. Happy to connect for a brief call if this fits what your team is looking for.",
+        "Please find my resume attached—I would be glad to share more details or hop on a quick call if there is a fit.",
+    ]
+    body_lines.extend(["", random.choice(closings_cta)])
 
     contact_lines = []
     if sender_email:
@@ -438,7 +511,8 @@ def compose_human_email(
         body_lines.append("")
         body_lines.extend(contact_lines)
 
-    body_lines.extend(["", "Thank you for your time and consideration.", "", "Best regards,", full_name])
+    signoff = random.choice(["Best regards,", "Warm regards,", "Thanks & regards,"])
+    body_lines.extend(["", signoff, full_name])
     return subject, "\n".join(body_lines)
 
 
@@ -450,71 +524,72 @@ def compose_linkedin_outreach(
     role_category: str = "",
     is_existing_connection: bool = False,
 ) -> tuple[str, str]:
-    """Generate a <=300 char connection note and a personalized LinkedIn message."""
+    """Generate a <=300 char connection note and a genuinely human LinkedIn message."""
     first_name = person_name.strip().split()[0] if person_name.strip() else "there"
     full_name = (profile.get("full_name") or "").strip()
-    role = (profile.get("target_role") or "Software Developer").strip()
+    role = (profile.get("target_role") or "Software Developer").split("/")[0].strip()
     exp = (profile.get("experience_years") or "").strip()
     skills = ", ".join(parse_skills(profile.get("tech_stack", ""))[:4]) or "relevant technologies"
-    company_clean = company.strip() or "your organization"
+    company_clean = _clean_company_label(company)
+    at_company = f"at {company_clean}" if company_clean else "on your team"
+    company_Possessive = f"{company_clean}'s" if company_clean else "your team's"
     category = role_category or classify_linkedin_role(headline)
 
-    exp_bit = f" ({exp} yrs exp)" if exp else ""
+    exp_bit = f" ({exp}+ yrs exp)" if exp else ""
+    role_article = "an" if role[:1].lower() in ("a", "e", "i", "o") else "a"
 
     if is_existing_connection:
         note = (
-            f"Hi {first_name}, thanks for being connected! I'm a {role}{exp_bit} ({skills}) "
-            f"exploring opportunities at {company_clean}—would love to connect on any openings."
+            f"Hi {first_name}, glad we're connected! I'm {role_article} {role}{exp_bit} ({skills}) "
+            f"exploring new roles {at_company}—would love to hear if your team is hiring."
         )
         if len(note) > 295:
             note = note[:292].rstrip() + "..."
         msg = (
             f"Hi {first_name},\n\n"
-            f"Hope you're doing well! Glad we're connected here on LinkedIn.\n\n"
-            f"I'm currently exploring {role} opportunities{exp_bit} with hands-on experience in {skills}. "
-            f"Since you're at {company_clean}, I wanted to ask personally—are there any open vacancies or referral "
-            f"opportunities in your team right now? Happy to share my resume right away.\n\n"
-            f"Thanks so much,\n{full_name or 'Best regards'}"
+            f"Good to be connected here! I'm currently exploring {role} roles{exp_bit} "
+            f"working with {skills}.\n\n"
+            f"I wanted to ask directly—do you know of any open vacancies or referral opportunities "
+            f"{at_company} right now? Happy to send over my resume if anything aligns.\n\n"
+            f"Thanks,\n{full_name or 'Best regards'}"
         )
         return note, msg
 
     if category == "recruiter":
         note_options = [
-            f"Hi {first_name}, I'm a {role}{exp_bit} working with {skills}. Saw you hire at {company_clean}—would love to connect and check if there are any matching openings!",
-            f"Hello {first_name}, hope you're doing well! I work on {skills} as a {role}{exp_bit}. Would be great to connect regarding any open {role} roles at {company_clean}.",
+            f"Hi {first_name}, I'm {role_article} {role}{exp_bit} ({skills}). Noticed you hire {at_company}—would love to connect and keep in touch on matching backend/.NET openings.",
+            f"Hi {first_name}, working with {skills} as {role_article} {role}{exp_bit}. Would be great to connect regarding upcoming {role} roles {at_company}.",
         ]
         msg = (
             f"Hi {first_name},\n\n"
-            f"Hope your week is going well! I'm reaching out because I'm exploring {role} opportunities{exp_bit} "
-            f"with strong experience in {skills}.\n\n"
-            f"I noticed you recruit for {company_clean}—are there any current vacancies or upcoming hiring for this stack? "
-            f"Happy to share my resume right away if there's a match.\n\n"
-            f"Thanks,\n{full_name or 'Best regards'}"
+            f"I'm exploring {role} opportunities{exp_bit} with hands-on production work across {skills}.\n\n"
+            f"Since you recruit {at_company}, are there any current or upcoming openings for this stack? "
+            f"Happy to share my resume right away if there is a match.\n\n"
+            f"Best,\n{full_name or 'Thanks'}"
         )
     elif category in ("hiring_manager", "founder"):
         note_options = [
-            f"Hi {first_name}, really admire what your team is building at {company_clean}. I'm a {role}{exp_bit} ({skills}) and would love to connect & ask about team openings.",
-            f"Hello {first_name}, I'm a {role} working with {skills}. Exploring opportunities at {company_clean}—would appreciate connecting and learning if your team is hiring!",
+            f"Hi {first_name}, following {company_Possessive} engineering work. I'm {role_article} {role}{exp_bit} ({skills})—would love to connect and learn about team openings.",
+            f"Hi {first_name}, I'm {role_article} {role}{exp_bit} working with {skills}. Exploring backend roles {at_company} and would appreciate connecting.",
         ]
         msg = (
             f"Hi {first_name},\n\n"
-            f"I've been following {company_clean}'s work and wanted to connect directly. I have {exp + ' years of ' if exp else ''}"
-            f"experience as a {role}, primarily working with {skills}.\n\n"
-            f"Are you currently hiring or open to considering someone with this background for your engineering team? "
-            f"I'd really appreciate any guidance or a quick referral if a role fits.\n\n"
-            f"Best,\n{full_name or 'Thanks'}"
+            f"I've been following {company_Possessive} work and wanted to reach out directly. "
+            f"I have {exp + '+ years of ' if exp else ''}experience as {role_article} {role}, mainly across {skills}.\n\n"
+            f"Are you currently hiring for your engineering team or open to a quick chat/referral if a role fits?\n\n"
+            f"Thanks,\n{full_name or 'Best'}"
         )
     else:
         note_options = [
-            f"Hi {first_name}, saw you're at {company_clean}! I'm a {role}{exp_bit} working with {skills}. Would love to connect and ask if your team has any open referrals.",
-            f"Hello {first_name}, fellow dev here ({skills}). Looking at {role} openings at {company_clean}—would love to connect and learn about team vacancies!",
+            f"Hi {first_name}, fellow dev here ({skills}). Exploring {role} roles {at_company}—would love to connect and learn about team openings!",
+            f"Hi {first_name}, I'm {role_article} {role}{exp_bit} working with {skills}. Would love to connect and ask if {company_Possessive} team has any open referrals.",
         ]
         msg = (
             f"Hi {first_name},\n\n"
-            f"Hope you're doing great! I noticed you're working at {company_clean}. I'm a {role}{exp_bit} "
-            f"with hands-on experience in {skills}.\n\n"
-            f"If your team has any open vacancies or referral opportunities right now, I'd be grateful if you could point me in the right direction or share a referral.\n\n"
-            f"Cheers,\n{full_name or 'Thanks'}"
+            f"Fellow developer here—I'm {role_article} {role}{exp_bit} working primarily with {skills}.\n\n"
+            f"Wanted to check if there are any open {role} vacancies or referral opportunities {at_company} right now. "
+            f"Happy to share my resume if anything is open!\n\n"
+            f"Thanks,\n{full_name or 'Cheers'}"
         )
 
     note = random.choice(note_options)

@@ -794,7 +794,8 @@ function setupActions() {
   document.getElementById("btn-run-linkedin-daily").addEventListener("click", async () => {
     try {
       await apiPost("/api/linkedin/run-daily", {});
-      showToast("Starting human-paced LinkedIn outreach (up to 10 people)...");
+      const limit = state.profile?.daily_linkedin_limit || 7;
+      showToast(`Starting human-paced LinkedIn outreach (up to ${limit} people)...`);
       await refreshAll();
     } catch (err) {
       showToast(err.message);
@@ -927,7 +928,7 @@ function setupActions() {
   setInterval(async () => {
     try {
       const s = await apiGet("/api/status");
-      const prevRunning = state.worker?.state === "running" || state.emailBatch?.running;
+      const prevActive = ["running", "waiting_human"].includes(state.worker?.state) || state.emailBatch?.running;
       state.usage = s.usage;
       state.worker = s.worker;
       state.emailBatch = s.email_batch;
@@ -937,8 +938,8 @@ function setupActions() {
       }
       renderUsage();
       renderWorkerAndBatch();
-      const nowRunning = state.worker?.state === "running" || state.emailBatch?.running;
-      if (prevRunning && !nowRunning) {
+      const nowActive = ["running", "waiting_human"].includes(state.worker?.state) || state.emailBatch?.running;
+      if (prevActive && !nowActive) {
         await refreshAll();
       }
     } catch {

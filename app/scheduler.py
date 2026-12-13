@@ -100,7 +100,7 @@ class DailyCloudScheduler:
         remaining = usage["gmail"]["remaining"]
         candidates = [
             e for e in self.db.list_emails(limit=50)
-            if e["status"] in ("approved", "pending_review")
+            if e["status"] == "approved"
         ][:remaining]
 
         sent_count = 0

@@ -8,8 +8,8 @@ import xml.etree.ElementTree as ET
 from html import unescape
 from typing import Any
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse
-from urllib.request import Request, urlopen
 
+import requests
 from bs4 import BeautifulSoup
 from playwright.sync_api import Page
 
@@ -216,17 +216,17 @@ def extract_post_metadata_and_contacts(html: str, url: str = "") -> dict[str, An
 
 
 def _http_get_text(url: str, timeout: int = 12) -> str:
-    req = Request(
+    resp = requests.get(
         url,
         headers={
             "User-Agent": _USER_AGENT,
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
-            "Accept-Encoding": "identity",
         },
+        timeout=timeout,
     )
-    with urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", errors="ignore")
+    resp.raise_for_status()
+    return resp.text
 
 
 def _search_duckduckgo_lite(query: str, max_results: int = 10) -> list[dict[str, str]]:
@@ -368,7 +368,7 @@ def _persist_harvested_lead(
                 "job_id": job_id,
                 "recipient_email": em,
                 "hr_phone": phones[0] if phones else "",
-                "company": company or src_label,
+                "company": resolved_company or src_label,
                 "role_title": clean_title,
                 "subject": subj,
                 "body": body,
@@ -381,6 +381,112 @@ def _persist_harvested_lead(
     return True, queued_emails, phones
 
 
+_SOURCE_URL_MARKERS: dict[str, tuple[str, ...]] = {
+    "nexthire": ("nexthire",),
+    "hirist": ("hirist.",),
+    "apna": ("apna.co",),
+    "glassdoor": ("glassdoor.",),
+    "linkedin": ("linkedin.com",),
+    "instagram": ("instagram.com",),
+}
+
+
+def _url_matches_source(url: str, source: str, query: str) -> bool:
+    """Reject search-engine fallback spam (e.g. Bing returning naukri.com for site:linkedin.com)."""
+    markers = _SOURCE_URL_MARKERS.get(source)
+    if not markers or f"site:" not in query.lower():
+        return True
+    u_low = (url or "").lower()
+    return any(m in u_low for m in markers)
+
+
+def harvest_hn_hiring_contacts(
+    db: Database,
+    profile: dict[str, Any] | None = None,
+    max_items: int = 25,
+) -> tuple[int, list[str]]:
+    """Extract genuine .NET/C# employer hiring emails from Hacker News 'Who is hiring' comments."""
+    prof = profile or db.get_profile()
+    min_score = int(prof.get("min_naukri_match_score") or 60)
+    try:
+        resp = requests.get(
+            "https://hn.algolia.com/api/v1/search_by_date",
+            params={"query": '"c#" OR "asp.net" OR ".net" hiring', "tags": "comment", "hitsPerPage": 40},
+            headers={"User-Agent": "DailyJobApplyStudio/1.0"},
+            timeout=12,
+        )
+        resp.raise_for_status()
+        hits = resp.json().get("hits") or []
+    except Exception:
+        return 0, []
+
+    queued_emails: list[str] = []
+    for h in hits[:max_items]:
+        raw_html = h.get("comment_text") or ""
+        if not raw_html or "@" not in raw_html:
+            continue
+        txt = BeautifulSoup(raw_html, "html.parser").get_text(" ", strip=True)
+        low = txt.lower()
+        # Exclude job-seeker 'Who wants to be hired?' posts
+        if any(bad in low for bad in ("willing to relocate", "seeking work", "looking for my next", "available for hire", "hireme@", "seeking full-time", "resume:")):
+            continue
+        if not re.search(r"(?:^|\W)(?:\.net|c#|asp\.net|dotnet)(?:\W|$)", low):
+            continue
+        # Skip strictly US/EU onsite-only roles unless Remote or India is explicitly supported
+        if any(o in low for o in ("onsite", "on-site")) and not any(r in low for r in ("fully remote", "remote (india", "remote worldwide", "remote anywhere", "india")):
+            continue
+        emails = extract_hr_emails(txt)
+        emails = [e for e in emails if not e.startswith(("hireme@", "me@"))]
+        if not emails:
+            continue
+
+        head = txt.split("|")[0].strip()
+        company = head[:45] if len(txt.split("|")) >= 2 and len(head) <= 45 else ""
+        parts = [p.strip() for p in txt.split("|")]
+        role_title = parts[1][:60] if len(parts) >= 2 and 3 <= len(parts[1]) <= 60 else (prof.get("target_role") or "ASP.NET Core Developer").split("/")[0].strip()
+        score, matched, missing = compute_job_match(prof, role_title, "", txt[:2500])
+        hn_url = f"https://news.ycombinator.com/item?id={h.get('objectID')}"
+        job_id = db.upsert_job(
+            {
+                "source": "hackernews",
+                "title": f"{role_title} (HN Hiring)",
+                "company": company or "HN Tech Company",
+                "matched_skills": ", ".join(matched),
+                "missing_skills": ", ".join(missing),
+                "match_score": score,
+                "job_url": hn_url,
+                "apply_type": "gmail_email",
+                "hr_email": emails[0],
+                "description": txt[:2500],
+                "status": "discovered",
+            }
+        )
+        subj, body = compose_human_email(
+            prof,
+            recipient_name="",
+            company=company,
+            role_title=role_title,
+            matched_skills=matched,
+            job_context="your hiring comment on Hacker News",
+        )
+        db.add_email_item(
+            {
+                "job_id": job_id,
+                "recipient_email": emails[0],
+                "company": company or "HN Tech Company",
+                "role_title": role_title,
+                "subject": subj,
+                "body": body,
+                "attachment_path": prof.get("resume_path", ""),
+                "status": "approved" if score >= min_score else "pending_review",
+            }
+        )
+        if emails[0] not in queued_emails:
+            queued_emails.append(emails[0])
+
+    return len(queued_emails), queued_emails
+
+
 def harvest_public_web_contacts(
     db: Database,
     sources: list[str] | None = None,
@@ -388,7 +494,7 @@ def harvest_public_web_contacts(
     fetch_pages: bool = True,
     max_results_per_query: int = 8,
 ) -> dict[str, Any]:
-    """Ban-proof HTTP search & contact extractor for NextHire, Hirist, Apna, Glassdoor, LinkedIn & Instagram."""
+    """Ban-proof HTTP search & contact extractor for NextHire, Hirist, Apna, Glassdoor, LinkedIn, Instagram & HN."""
     profile = db.get_profile()
     queries = build_harvest_queries(profile, sources=sources, custom_query=custom_query)
 
@@ -401,11 +507,12 @@ def harvest_public_web_contacts(
 
     for source, query in queries:
         per_source_emails.setdefault(source, 0)
-        results = _search_bing_rss(query, max_results=max_results_per_query)
-        if len(results) < 3:
-            results.extend(_search_duckduckgo_html(query, max_results=max_results_per_query))
-        if len(results) < 3:
-            results.extend(_search_duckduckgo_lite(query, max_results=max_results_per_query))
+        raw_results = _search_bing_rss(query, max_results=max_results_per_query)
+        if len(raw_results) < 3:
+            raw_results.extend(_search_duckduckgo_html(query, max_results=max_results_per_query))
+        if len(raw_results) < 3:
+            raw_results.extend(_search_duckduckgo_lite(query, max_results=max_results_per_query))
+        results = [item for item in raw_results if _url_matches_source(item.get("url", ""), source, query)]
         search_hits += len(results)
 
         for item in results:
@@ -449,6 +556,13 @@ def harvest_public_web_contacts(
                 for ph in q_phones:
                     if ph not in total_phones:
                         total_phones.append(ph)
+
+    if sources is None or "hackernews" in sources:
+        hn_cnt, hn_emails = harvest_hn_hiring_contacts(db, profile)
+        per_source_emails["hackernews"] = hn_cnt
+        for em in hn_emails:
+            if em not in total_emails:
+                total_emails.append(em)
 
     db.log_activity(
         "harvester",
