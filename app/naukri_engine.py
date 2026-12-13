@@ -9,7 +9,7 @@ from urllib.parse import quote_plus
 
 from playwright.sync_api import Page
 
-from .config import NAUKRI_DELAY_RANGE
+from .config import NAUKRI_DELAY_RANGE, RESUMES_DIR
 from .db import Database
 from .human_browser import (
     BrowserWorker,
@@ -182,6 +182,7 @@ def search_naukri_jobs(
 def _autofill_external_company_form(page: Page, profile: dict[str, Any]) -> int:
     """Fill common ATS / company career form fields like a human. Returns count filled."""
     filled = 0
+    city_val = (parse_skills(profile.get("preferred_locations", "")) or ["Noida"])[0]
     field_mappings = [
         ("input[name*='name' i]:not([name*='company' i]), input[placeholder*='Full Name' i], input[autocomplete='name']", profile.get("full_name", "")),
         ("input[type='email'], input[name*='email' i], input[placeholder*='Email' i]", profile.get("email", "")),
@@ -191,8 +192,9 @@ def _autofill_external_company_form(page: Page, profile: dict[str, Any]) -> int:
         ("input[name*='portfolio' i], input[name*='website' i]", profile.get("portfolio_url", "")),
         ("input[name*='experience' i], input[placeholder*='Experience' i]", profile.get("experience_years", "")),
         ("input[name*='notice' i], input[placeholder*='Notice' i]", profile.get("notice_period", "")),
-        ("input[name*='current' i][name*='ctc' i]", profile.get("current_ctc", "")),
-        ("input[name*='expected' i][name*='ctc' i]", profile.get("expected_ctc", "")),
+        ("input[name*='current' i][name*='ctc' i], input[placeholder*='Current CTC' i], input[placeholder*='Current Salary' i]", profile.get("current_ctc", "")),
+        ("input[name*='expected' i][name*='ctc' i], input[placeholder*='Expected CTC' i], input[placeholder*='Expected Salary' i]", profile.get("expected_ctc", "")),
+        ("input[name*='city' i], input[name*='location' i], input[placeholder*='Current Location' i]", city_val),
     ]
 
     for selector, value in field_mappings:
@@ -211,6 +213,14 @@ def _autofill_external_company_form(page: Page, profile: dict[str, Any]) -> int:
             continue
 
     resume_path = (profile.get("resume_path") or "").strip()
+    if resume_path and not Path(resume_path).is_file():
+        alt = RESUMES_DIR / Path(resume_path).name
+        if alt.is_file():
+            resume_path = str(alt)
+    elif not resume_path and (profile.get("resume_name") or "").strip():
+        alt = RESUMES_DIR / Path(str(profile["resume_name"])).name
+        if alt.is_file():
+            resume_path = str(alt)
     if resume_path and Path(resume_path).is_file():
         try:
             file_inputs = page.locator("input[type='file']")
@@ -330,13 +340,17 @@ def apply_single_job(
     if is_external or "naukri.com" not in (target_page.url or "").lower():
         human_delay(2.0, 3.5)
         filled = _autofill_external_company_form(target_page, profile)
+        missing_qs = _collect_unfilled_form_questions(target_page)
+        missing_note = f" | Unfilled fields: {', '.join(missing_qs[:5])}" if missing_qs else ""
+        if missing_qs:
+            db.log_activity("naukri", f"Missing fields on {job['company']}", "warn", ", ".join(missing_qs[:5]))
         db.update_job_status(
             job_id,
             "needs_human",
-            f"Company site opened ({target_page.url}). Auto-filled {filled} fields.",
+            f"Company site opened ({target_page.url}). Auto-filled {filled} fields.{missing_note}",
         )
         proceed = worker.wait_for_human(
-            f"Company career page opened ({filled} common fields auto-filled). "
+            f"Company career page opened ({filled} common fields auto-filled{missing_note}). "
             "Please review/complete any custom questions or CAPTCHA and submit in the browser, then click Resume."
         )
         if proceed:
@@ -347,7 +361,7 @@ def apply_single_job(
 
     # Check if Naukri chatbot/questionnaire opened -> safely auto-answer known profile fields first
     human_delay(1.5, 2.5)
-    _try_answer_naukri_chatbot(target_page, profile)
+    _, unanswered_q = _try_answer_naukri_chatbot(target_page, profile)
     human_delay(1.0, 2.0)
     try:
         success_banner = target_page.locator("text=/successfully applied|application submitted/i").first
@@ -358,26 +372,61 @@ def apply_single_job(
     except Exception:
         pass
 
+    q_hint = f" (Stopped at question: {unanswered_q[:120]})" if unanswered_q else ""
+    if unanswered_q:
+        db.log_activity("naukri", f"Chatbot question noted ({job['company']})", "warn", unanswered_q[:180])
+
     # If chatbot questions appeared, pause cleanly for user to confirm/answer
     proceed = worker.wait_for_human(
-        f"Naukri application window opened for '{job['title']}'. If Naukri asks custom questions, answer them and submit in the browser, then click Resume."
+        f"Naukri application window opened for '{job['title']}'{q_hint}. If Naukri asks custom questions, answer them and submit in the browser, then click Resume."
     )
     if proceed:
         db.update_job_status(job_id, "applied", "Applied on Naukri")
         db.log_activity("naukri", f"Applied: {job['title']}", "success", job["company"])
         return {"ok": True, "status": "applied"}
-    db.update_job_status(job_id, "needs_human", "Naukri chatbot needs manual answer")
+    db.update_job_status(job_id, "needs_human", f"Needs manual answer{q_hint}")
     return {"ok": False, "stopped": bool(worker.should_stop())}
 
 
-def _try_answer_naukri_chatbot(page: Page, profile: dict[str, Any]) -> int:
-    """Safely answer deterministic Naukri chatbot questions from profile without guessing unknown fields."""
+def _collect_unfilled_form_questions(page: Page) -> list[str]:
+    """Collect visible empty form field labels/placeholders on external ATS pages for user review."""
+    unfilled: list[str] = []
+    try:
+        inputs = page.locator("input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='file']), select, textarea")
+        for idx in range(min(inputs.count(), 25)):
+            el = inputs.nth(idx)
+            try:
+                if not el.is_visible(timeout=250):
+                    continue
+                val = (el.input_value(timeout=250) or "").strip()
+                if val:
+                    continue
+                label = (
+                    el.get_attribute("aria-label")
+                    or el.get_attribute("placeholder")
+                    or el.get_attribute("name")
+                    or ""
+                ).strip()
+                if label and label not in unfilled:
+                    unfilled.append(label[:60])
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return unfilled[:8]
+
+
+def _try_answer_naukri_chatbot(page: Page, profile: dict[str, Any]) -> tuple[int, str]:
+    """Safely answer deterministic Naukri chatbot questions from profile; return (answered, unanswered_question)."""
     exp_years = re.sub(r"[^\d]", "", str(profile.get("experience_years") or "")) or "3"
     notice_raw = (profile.get("notice_period") or "15 Days").strip()
     notice_days = "15" if "15" in notice_raw else ("0" if "immediate" in notice_raw.lower() else "30")
     city = (parse_skills(profile.get("preferred_locations", "")) or ["Noida"])[0]
+    curr_ctc = (profile.get("current_ctc") or "").strip()
+    exp_ctc = (profile.get("expected_ctc") or "").strip()
 
     answered = 0
+    unanswered_q = ""
     for _ in range(5):
         try:
             if page.locator("text=/successfully applied|application submitted/i").first.is_visible(timeout=600):
@@ -401,17 +450,22 @@ def _try_answer_naukri_chatbot(page: Page, profile: dict[str, Any]) -> int:
             answer = exp_years
         elif "notice period" in q_text or "how soon can you join" in q_text or "days to join" in q_text:
             answer = notice_days
+        elif curr_ctc and any(k in q_text for k in ("current ctc", "current salary", "present ctc", "current package")):
+            answer = curr_ctc
+        elif exp_ctc and any(k in q_text for k in ("expected ctc", "expected salary", "expected package")):
+            answer = exp_ctc
         elif any(k in q_text for k in ("current location", "preferred location", "which city", "currently based")):
             answer = city
         elif any(k in q_text for k in ("comfortable relocating", "relocate", "immediate joiner", "available to join", "hybrid", "work from office")):
             answer = "Yes"
         else:
-            # Unknown or CTC question without deterministic profile value -> leave cleanly for human review
+            unanswered_q = q_text
             break
 
         try:
             inp = page.locator("input[placeholder*='Type message' i], input[placeholder*='Enter' i], textarea[placeholder*='Type' i]").last
             if not inp.is_visible(timeout=900):
+                unanswered_q = q_text
                 break
             human_type(inp, answer)
             save_btn = page.locator("button:has-text('Save'), button:has-text('Send'), button[type='submit']").last
@@ -424,8 +478,9 @@ def _try_answer_naukri_chatbot(page: Page, profile: dict[str, Any]) -> int:
                 answered += 1
                 human_delay(1.2, 2.2)
         except Exception:
+            unanswered_q = q_text
             break
-    return answered
+    return answered, unanswered_q
 
 
 def refresh_naukri_profile(page: Page, worker: BrowserWorker, db: Database) -> dict[str, Any]:
