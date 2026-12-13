@@ -39,7 +39,7 @@ LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
     {"key": "linkedin", "label": "LinkedIn", "login_url": "https://www.linkedin.com/login", "domains": ("linkedin.com",), "auth_names": ("li_at",), "group": "batch1"},
     {"key": "hirist", "label": "Hirist.tech", "login_url": "https://www.hirist.tech/", "domains": ("hirist.tech", "hirist.com"), "auth_names": (), "group": "batch1"},
     {"key": "instahyre", "label": "Instahyre", "login_url": "https://www.instahyre.com/login/", "domains": ("instahyre.com",), "auth_names": (), "group": "batch1"},
-    {"key": "cutshort", "label": "Cutshort", "login_url": "https://cutshort.io/", "domains": ("cutshort.io",), "auth_names": (), "group": "batch1"},
+    {"key": "cutshort", "label": "Cutshort", "login_url": "https://cutshort.io/", "domains": ("cutshort.io",), "auth_names": ("cutshort_authentication",), "group": "batch1"},
     # Batch 2 (5 Top Indian Boards + NextHire)
     {"key": "nexthire", "label": "NextHire", "login_url": "https://www.nexthire.in/", "domains": ("nexthire.in", "nexthire.co", "mynexthire.com"), "auth_names": (), "group": "batch2"},
     {"key": "apna", "label": "Apna Jobs", "login_url": "https://apna.co/login", "domains": ("apna.co",), "auth_names": (), "group": "batch2"},
@@ -55,12 +55,25 @@ LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
     # Batch 4 (5 Global, Gulf & Instagram)
     {"key": "indeed", "label": "Indeed India", "login_url": "https://secure.indeed.com/auth", "domains": ("indeed.com",), "auth_names": (), "group": "batch4"},
     {"key": "weekday", "label": "Weekday", "login_url": "https://jobs.weekday.works/", "domains": ("weekday.works",), "auth_names": (), "group": "batch4"},
-    {"key": "naukrigulf", "label": "NaukriGulf", "login_url": "https://www.naukrigulf.com/jobseeker/login", "domains": ("naukrigulf.com",), "auth_names": (), "group": "batch4"},
+    {"key": "naukrigulf", "label": "NaukriGulf", "login_url": "https://www.naukrigulf.com/jobseeker/login", "domains": ("naukrigulf.com",), "auth_names": ("isJsLoggedIn", "nauk_at", "NG_AT"), "group": "batch4"},
     {"key": "gulftalent", "label": "GulfTalent", "login_url": "https://www.gulftalent.com/candidates/login", "domains": ("gulftalent.com",), "auth_names": (), "group": "batch4"},
     {"key": "instagram", "label": "Instagram Jobs", "login_url": "https://www.instagram.com/accounts/login/", "domains": ("instagram.com",), "auth_names": ("sessionid", "ds_user_id"), "group": "batch4"},
 ]
 
-_ANALYTICS_COOKIE_PREFIXES = ("_ga", "_gid", "_gat", "_fbp", "_gcl", "__utma", "__utmb", "__utmc", "__utmz")
+_ANALYTICS_COOKIE_PREFIXES = (
+    "_ga", "_gid", "_gat", "_fb", "_gcl", "__utm", "cf_", "__cf", "awsalb", "_vwo", "wzrk",
+    "amcv", "s_", "_hj", "ajs_", "optimizely", "didomi", "optanon", "cookieconsent", "_optional",
+    "_cl", "ak_bmsc", "bm_", "_abck", "g_state", "__stripe", "intercom-", "csrf", "_csrf", "xsrf",
+    "__gads", "__gpi", "__eoi", "__rtbh", "__hs", "hubspot", "_uet", "_rdt_", "_pin_", "_tt_",
+    "mp_", "_dd_", "rl_", "ki_", "fccdcf", "fcnec", "ph_phc", "cw_conversation", "tawk", "twk_",
+    "g_enabled", "referer_", "landing_", "_sp_", "_t_ds", "_clarity", "otgeous", "first_landed",
+    "pwa_", "newparser", "profilecom", "chatboton", "ispiqa", "isuae", "uuidab", "msuid", "ctk",
+    "fpid", "surf", "lv", "pref", "rq", "indeed_rcc", "wellfound_default_consent", "_wellfound",
+    "candidate_constant", "datr", "dpr", "ig_did", "mid", "ps_", "wd", "jsessionid", "bscookie",
+    "li_theme", "timezone", "lang", "li_sugr", "lidc", "lms_", "sdui_", "aam_uuid", "bcookie",
+    "dfpfpt", "fptctx", "analyticssync", "usermatch", "_guid", "rt", "phpsessid",
+)
+_FALSE_FLAG_VALUES = {"0", "false", "null", "undefined", "guest", "no"}
 
 
 def _read_cookie_pairs(data_dir: Path = DATA_DIR, profile_dir: Path = BROWSER_PROFILE_DIR) -> list[tuple[str, str]]:
@@ -73,7 +86,8 @@ def _read_cookie_pairs(data_dir: Path = DATA_DIR, profile_dir: Path = BROWSER_PR
             for c in payload.get("cookies") or []:
                 dom = str(c.get("domain") or "").lower().lstrip(".")
                 name = str(c.get("name") or "")
-                if dom and name:
+                val = str(c.get("value") or "").strip().lower()
+                if dom and name and val not in _FALSE_FLAG_VALUES:
                     pairs.append((dom, name))
         except Exception:
             pass
@@ -89,9 +103,10 @@ def _read_cookie_pairs(data_dir: Path = DATA_DIR, profile_dir: Path = BROWSER_PR
             tmp_copy = Path(tmp_path)
             shutil.copy2(cookie_db, tmp_copy)
             conn = sqlite3.connect(tmp_copy, timeout=2.0)
-            for host_key, name in conn.execute("SELECT host_key, name FROM cookies").fetchall():
+            for host_key, name, val in conn.execute("SELECT host_key, name, value FROM cookies").fetchall():
                 dom = str(host_key or "").lower().lstrip(".")
-                if dom and name:
+                val_low = str(val or "").strip().lower()
+                if dom and name and val_low not in _FALSE_FLAG_VALUES:
                     pairs.append((dom, str(name)))
             conn.close()
             break

@@ -673,6 +673,68 @@ class CopilotTests(unittest.TestCase):
             if sample_pdf.exists():
                 sample_pdf.unlink()
 
+    def test_qa_rejection_preferred_geo_and_4day_followup(self) -> None:
+        from app.gmail_engine import queue_due_followups
+        from app.human_browser import get_saved_portal_logins
+        from app.personalizer import is_preferred_geo
+
+        prof = self.db.get_profile()
+        # QA / Tester role with C# must NOT score high for a Software Developer
+        qa_score, _, _ = compute_job_match(prof, "C# Automation Tester", "C#, Selenium", "QA automation testing role")
+        self.assertLess(qa_score, 45)
+
+        # Geo rules: India & Remote Gulf/Germany/UK/US/Vietnam OK; foreign-locked or Canada onsite blocked
+        self.assertTrue(is_preferred_geo("Noida / Gurgaon (Hybrid)", ".NET Developer"))
+        self.assertTrue(is_preferred_geo("Remote - Germany / UK", ".NET Backend Engineer", "Fully remote across Europe and global"))
+        self.assertTrue(is_preferred_geo("Dubai, UAE", "Senior .NET Engineer", "Remote work from anywhere"))
+        self.assertFalse(is_preferred_geo("Remote (US Only)", ".NET Developer", "US Citizens / US work authorization required"))
+        self.assertFalse(is_preferred_geo("Canada", "Senior .NET Developer", "Canada"))
+
+        # 4-day follow-up queue creation
+        eid = self.db.add_email_item(
+            {
+                "recipient_email": "hr@noida-dotnet.in",
+                "company": "NoidaSoft",
+                "role_title": "ASP.NET Core Developer",
+                "subject": "Application for ASP.NET Core Developer at NoidaSoft",
+                "body": "Initial body",
+                "status": "sent",
+            }
+        )
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE email_queue SET sent_at = datetime('now', 'localtime', '-5 days') WHERE id = ?",
+                (eid,),
+            )
+        q_cnt = queue_due_followups(self.db, days_wait=4, max_followups=3)
+        self.assertEqual(q_cnt, 1)
+        emails = self.db.list_emails()
+        self.assertTrue(any(e["subject"].startswith("Re:") and e["status"] == "approved" for e in emails))
+
+        # Cloudflare/WAF/tracking cookies must NOT mark unauthenticated portals as logged_in
+        d_dir = Path(self.tmp.name) / "d2"
+        p_dir = Path(self.tmp.name) / "p2"
+        d_dir.mkdir(parents=True, exist_ok=True)
+        p_dir.mkdir(parents=True, exist_ok=True)
+        (d_dir / "cloud_session.json").write_text(
+            json.dumps(
+                {
+                    "cookies": [
+                        {"domain": ".glassdoor.co.in", "name": "cf_clearance", "value": "abc"},
+                        {"domain": ".hirist.com", "name": "PHPSESSID", "value": "anon"},
+                        {"domain": ".naukrigulf.com", "name": "isJsLoggedIn", "value": "0"},
+                        {"domain": ".cutshort.io", "name": "cutshort_authentication", "value": "tok"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        by_k = {s["key"]: s for s in get_saved_portal_logins(data_dir=d_dir, profile_dir=p_dir)}
+        self.assertFalse(by_k["glassdoor"]["logged_in"])
+        self.assertFalse(by_k["hirist"]["logged_in"])
+        self.assertFalse(by_k["naukrigulf"]["logged_in"])
+        self.assertTrue(by_k["cutshort"]["logged_in"])
+
 
 if __name__ == "__main__":
     unittest.main()

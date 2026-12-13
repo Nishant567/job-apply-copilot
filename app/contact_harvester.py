@@ -20,6 +20,7 @@ from .personalizer import (
     compute_job_match,
     extract_hr_emails,
     extract_hr_phones,
+    is_preferred_geo,
     parse_skills,
 )
 
@@ -74,26 +75,26 @@ def build_harvest_queries(
     query_templates: dict[str, list[str]] = {
         "nexthire": [
             f'site:nexthire.in OR site:nexthire.co OR site:mynexthire.com {tech_kw}',
-            f'"nexthire" hiring {tech_kw} "@gmail.com"',
+            f'"nexthire" hiring {tech_kw} (noida OR gurgaon OR remote) "@gmail.com"',
         ],
         "hirist": [
             f'site:hirist.tech {tech_kw} {loc}',
-            f'site:hirist.tech hiring dotnet "send resume" OR "@gmail.com"',
+            f'site:hirist.tech hiring dotnet (noida OR gurgaon OR remote) "send resume" OR "@gmail.com"',
         ],
         "apna": [
             f'site:apna.co {tech_kw} {loc}',
-            f'site:apna.co software developer hiring india',
+            f'site:apna.co software developer hiring (noida OR gurgaon OR delhi)',
         ],
         "glassdoor": [
             f'site:glassdoor.co.in {tech_kw} {loc}',
-            f'site:glassdoor.co.in dotnet developer {loc}',
+            f'site:glassdoor.co.in dotnet developer (noida OR gurgaon OR remote)',
         ],
         "linkedin": [
-            f'site:linkedin.com/posts hiring {tech_kw} "@gmail.com"',
-            f'site:linkedin.com/posts hiring "asp.net" OR "dotnet" "send resume" OR "hr@"',
+            f'site:linkedin.com/posts hiring {tech_kw} (noida OR gurgaon OR remote) "@gmail.com"',
+            f'site:linkedin.com/posts hiring "asp.net" OR "dotnet" ("send resume" OR "hr@") (india OR gulf OR germany OR uk OR vietnam)',
         ],
         "instagram": [
-            f'site:instagram.com/p/ hiring developer "@gmail.com"',
+            f'site:instagram.com/p/ hiring developer (noida OR gurgaon OR remote) "@gmail.com"',
             f'site:instagram.com/reel/ hiring "software developer" OR "it jobs" "@gmail.com"',
         ],
     }
@@ -437,8 +438,8 @@ def harvest_hn_hiring_contacts(
     hits: list[dict[str, Any]] = []
     seen_oids: set[str] = set()
     if story_ids:
-        for sid in story_ids[:1]:
-            for q in (".net", "C#", "asp.net", "backend", "sql"):
+        for sid in story_ids[:2]:
+            for q in (".net", "C#", "asp.net", "backend", "sql", "remote"):
                 try:
                     cm = requests.get(
                         "https://hn.algolia.com/api/v1/search",
@@ -494,28 +495,8 @@ def harvest_hn_hiring_contacts(
         has_backend = any(k in low for k in ("backend", "full-stack", "fullstack", "full stack", "sql server", "azure"))
         if not (has_dotnet or has_backend):
             continue
-        # Skip strictly US/UK/EU-only roles unless Worldwide, Global, Anywhere, or India is explicitly supported
-        globally_open = any(r in low for r in ("worldwide", "anywhere", "global", "remote (india", "india", "visa sponsorship"))
-        us_eu_locked = any(
-            loc_tag in low
-            for loc_tag in (
-                "us only",
-                "usa only",
-                "u.s. only",
-                "u.s. citizens",
-                "us work authorization",
-                "100% us remote",
-                "remote (us)",
-                "remote - us",
-                "los angeles only",
-                "new york only",
-                "san francisco only",
-                "onsite",
-                "on-site",
-                "in-person",
-            )
-        )
-        if us_eu_locked and not globally_open:
+        # Keep India (Noida/Gurgaon/Hybrid) + Worldwide + Remote (Gulf/Germany/UK/US/Vietnam) via shared geo rule
+        if not is_preferred_geo("", "", txt):
             continue
         emails = extract_hr_emails(txt)
         emails = [e for e in emails if not e.startswith(("hireme@", "me@"))]

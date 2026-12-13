@@ -28,10 +28,10 @@ from bs4 import BeautifulSoup
 from app.config import DATA_DIR, RESUMES_DIR, ensure_directories
 from app.contact_harvester import build_google_search_url, build_harvest_queries, harvest_public_web_contacts
 from app.db import Database
-from app.gmail_engine import compute_human_email_delay, dispatch_single_email
+from app.gmail_engine import compute_human_email_delay, dispatch_single_email, queue_due_followups
 from app.linkedin_engine import build_linkedin_hiring_posts_url, build_linkedin_people_url
 from app.naukri_engine import build_naukri_search_url
-from app.personalizer import compose_human_email, compute_job_match, extract_hr_emails
+from app.personalizer import compose_human_email, compute_job_match, extract_hr_emails, is_preferred_geo
 from app.platforms_engine import build_platform_search_url
 
 
@@ -99,6 +99,7 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
         ("https://himalayas.app/jobs/api/search?q=dotnet", "himalayas"),
         ("https://himalayas.app/jobs/api/search?q=asp.net", "himalayas"),
         ("https://himalayas.app/jobs/api/search?q=csharp", "himalayas"),
+        ("https://himalayas.app/jobs/api/search?q=sql+server", "himalayas"),
         ("https://remotive.com/api/remote-jobs?category=software-dev&limit=80", "remotive"),
         ("https://remoteok.com/api", "remoteok"),
         ("https://www.arbeitnow.com/api/job-board-api", "arbeitnow"),
@@ -117,13 +118,7 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
         if not title or not job_url or job_url in seen_urls:
             return
         seen_urls.add(job_url)
-        loc_title_low = f"{location or ''} {title or ''}".lower()
-        # Skip remote jobs strictly locked to Americas/Europe only (keep India, Worldwide, Remote, UAE)
-        if (
-            loc_title_low
-            and any(r in loc_title_low for r in ("usa only", "us only", "u.s. only", "(latam)", "latam", "brazil", "mexico", "europe only", "uk only", "canada only", "united states", ", us)", "los angeles only", "programista"))
-            and not any(ok in loc_title_low for ok in ("india", "worldwide", "anywhere", "global"))
-        ):
+        if not is_preferred_geo(location, title, desc):
             return
 
         score, matched, missing = compute_job_match(profile, title, skills_str, desc)
@@ -131,7 +126,7 @@ def fetch_public_matching_jobs(db: Database, profile: dict[str, Any]) -> tuple[l
             return
 
         hr_emails = extract_hr_emails(desc)
-        if not hr_emails and score >= 70 and job_url.startswith(("https://weworkremotely.com/", "https://himalayas.app/")) and detail_fetches[0] < 6:
+        if not hr_emails and score >= 70 and job_url.startswith(("https://weworkremotely.com/", "https://himalayas.app/")) and detail_fetches[0] < 10:
             detail_fetches[0] += 1
             try:
                 page_resp = requests.get(job_url, headers=hdr, timeout=8)
@@ -464,6 +459,7 @@ def run_daily_cloud_cycle(
 
     portal_report = {"ran": False} if skip_portals else run_cloud_browser_portals(database)
 
+    queue_due_followups(database, days_wait=4, max_followups=3)
     usage = database.get_daily_usage()
     remaining = usage["gmail"]["remaining"]
     candidates = [

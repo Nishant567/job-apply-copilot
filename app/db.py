@@ -29,8 +29,8 @@ CREATE TABLE IF NOT EXISTS profile (
     experience_years TEXT NOT NULL DEFAULT '',
     current_ctc TEXT NOT NULL DEFAULT '',
     expected_ctc TEXT NOT NULL DEFAULT '',
-    notice_period TEXT NOT NULL DEFAULT 'Immediate / 30 days',
-    preferred_locations TEXT NOT NULL DEFAULT 'Bengaluru, Pune, Hyderabad, Delhi NCR, Remote',
+    notice_period TEXT NOT NULL DEFAULT 'Immediate / 15 Days',
+    preferred_locations TEXT NOT NULL DEFAULT 'Noida, Gurgaon, Gurugram, Delhi NCR, Hybrid, Remote, Gulf, UAE, Dubai, Germany, UK, US, Vietnam',
     work_mode TEXT NOT NULL DEFAULT 'Any (Remote / Hybrid / Onsite)',
     target_companies TEXT NOT NULL DEFAULT '',
     linkedin_url TEXT NOT NULL DEFAULT '',
@@ -442,25 +442,26 @@ class Database:
                     (status, notes, job_id),
                 )
 
-    def add_email_item(self, item: dict[str, Any]) -> int:
+    def add_email_item(self, item: dict[str, Any], allow_duplicate: bool = False) -> int:
         recipient = (item.get("recipient_email") or "").strip().lower()
         with self.connect() as conn:
-            existing = conn.execute(
-                """
-                SELECT id FROM email_queue
-                WHERE lower(recipient_email) = ? AND status IN ('pending_review', 'approved', 'sent')
-                """,
-                (recipient,),
-            ).fetchone()
-            if existing:
-                return int(existing["id"])
+            if not allow_duplicate:
+                existing = conn.execute(
+                    """
+                    SELECT id FROM email_queue
+                    WHERE lower(recipient_email) = ? AND status IN ('pending_review', 'approved', 'sent')
+                    """,
+                    (recipient,),
+                ).fetchone()
+                if existing:
+                    return int(existing["id"])
 
             cur = conn.execute(
                 """
                 INSERT INTO email_queue (
                     job_id, recipient_email, recipient_name, hr_phone, company, role_title,
-                    subject, body, attachment_path, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    subject, body, attachment_path, status, send_method
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item.get("job_id"),
@@ -473,9 +474,35 @@ class Database:
                     item.get("body", ""),
                     item.get("attachment_path", ""),
                     item.get("status", "pending_review"),
+                    item.get("send_method", ""),
                 ),
             )
             return int(cur.lastrowid)
+
+    def list_followup_candidates(self, days_wait: int = 4, limit: int = 3) -> list[dict[str, Any]]:
+        """Return sent initial emails older than N days that haven't received a follow-up yet."""
+        modifier = f"-{max(1, int(days_wait))} days"
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT e.*
+                FROM email_queue e
+                WHERE e.status = 'sent'
+                  AND e.sent_at IS NOT NULL
+                  AND datetime(e.sent_at) <= datetime('now', 'localtime', ?)
+                  AND lower(coalesce(e.subject, '')) NOT LIKE 're:%'
+                  AND lower(coalesce(e.send_method, '')) NOT LIKE '%followup%'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM email_queue f
+                      WHERE lower(f.recipient_email) = lower(e.recipient_email)
+                        AND (f.id > e.id OR lower(coalesce(f.subject, '')) LIKE 're:%')
+                  )
+                ORDER BY e.sent_at ASC
+                LIMIT ?
+                """,
+                (modifier, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     def list_emails(self, status: str = "", limit: int = 100) -> list[dict[str, Any]]:
         query = "SELECT * FROM email_queue WHERE 1=1"

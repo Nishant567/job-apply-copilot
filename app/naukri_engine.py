@@ -345,8 +345,10 @@ def apply_single_job(
             return {"ok": True, "status": "applied"}
         return {"ok": False, "stopped": True}
 
-    # Check if Naukri chatbot/questionnaire opened
+    # Check if Naukri chatbot/questionnaire opened -> safely auto-answer known profile fields first
     human_delay(1.5, 2.5)
+    _try_answer_naukri_chatbot(target_page, profile)
+    human_delay(1.0, 2.0)
     try:
         success_banner = target_page.locator("text=/successfully applied|application submitted/i").first
         if success_banner.is_visible(timeout=2000):
@@ -366,6 +368,93 @@ def apply_single_job(
         return {"ok": True, "status": "applied"}
     db.update_job_status(job_id, "needs_human", "Naukri chatbot needs manual answer")
     return {"ok": False, "stopped": bool(worker.should_stop())}
+
+
+def _try_answer_naukri_chatbot(page: Page, profile: dict[str, Any]) -> int:
+    """Safely answer deterministic Naukri chatbot questions from profile without guessing unknown fields."""
+    exp_years = re.sub(r"[^\d]", "", str(profile.get("experience_years") or "")) or "3"
+    notice_raw = (profile.get("notice_period") or "15 Days").strip()
+    notice_days = "15" if "15" in notice_raw else ("0" if "immediate" in notice_raw.lower() else "30")
+    city = (parse_skills(profile.get("preferred_locations", "")) or ["Noida"])[0]
+
+    answered = 0
+    for _ in range(5):
+        try:
+            if page.locator("text=/successfully applied|application submitted/i").first.is_visible(timeout=600):
+                break
+        except Exception:
+            pass
+
+        try:
+            drawer_text = page.locator(".chatbot_DrawerContentWrapper, [class*='chatbot'], [class*='apply-drawer']").last.inner_text(timeout=1200).lower()
+        except Exception:
+            break
+        if not drawer_text:
+            break
+
+        # Take the last visible prompt line from the chatbot
+        lines = [ln.strip() for ln in drawer_text.splitlines() if ln.strip() and "type message" not in ln and ln != "save"]
+        q_text = lines[-1] if lines else drawer_text[-220:]
+
+        answer = ""
+        if any(k in q_text for k in ("years of experience", "how many years", "total experience", "relevant experience")):
+            answer = exp_years
+        elif "notice period" in q_text or "how soon can you join" in q_text or "days to join" in q_text:
+            answer = notice_days
+        elif any(k in q_text for k in ("current location", "preferred location", "which city", "currently based")):
+            answer = city
+        elif any(k in q_text for k in ("comfortable relocating", "relocate", "immediate joiner", "available to join", "hybrid", "work from office")):
+            answer = "Yes"
+        else:
+            # Unknown or CTC question without deterministic profile value -> leave cleanly for human review
+            break
+
+        try:
+            inp = page.locator("input[placeholder*='Type message' i], input[placeholder*='Enter' i], textarea[placeholder*='Type' i]").last
+            if not inp.is_visible(timeout=900):
+                break
+            human_type(inp, answer)
+            save_btn = page.locator("button:has-text('Save'), button:has-text('Send'), button[type='submit']").last
+            if save_btn.is_visible(timeout=800):
+                human_click(page, save_btn)
+                answered += 1
+                human_delay(1.2, 2.2)
+            else:
+                inp.press("Enter")
+                answered += 1
+                human_delay(1.2, 2.2)
+        except Exception:
+            break
+    return answered
+
+
+def refresh_naukri_profile(page: Page, worker: BrowserWorker, db: Database) -> dict[str, Any]:
+    """Visit Naukri profile and click Save on Headline/Summary so recruiters see 'Active Today'."""
+    worker.set_progress(0, 1, "Refreshing Naukri profile freshness...")
+    try:
+        page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=25000)
+        human_delay(2.0, 3.2)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:140]}
+
+    if _is_naukri_login_required(page) or detect_human_gate(page):
+        return {"ok": False, "reason": "Naukri profile refresh skipped (login/verification needed)"}
+
+    try:
+        edit_btn = page.locator(".resumeHeadline .edit, span.edit.icon, [data-ga-track*='Resume Headline'] .edit").first
+        if not edit_btn.is_visible(timeout=2500):
+            return {"ok": False, "reason": "Profile edit button not visible"}
+        human_click(page, edit_btn)
+        human_delay(1.0, 1.8)
+        save_btn = page.locator("form[name='resumeHeadlineForm'] button[type='submit'], button:has-text('Save')").first
+        if save_btn.is_visible(timeout=2000):
+            human_click(page, save_btn)
+            human_delay(1.2, 2.0)
+            db.log_activity("naukri", "Refreshed Naukri profile", "success", "Updated Active Today timestamp")
+            return {"ok": True}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:140]}
+    return {"ok": False, "reason": "Save button not found"}
 
 
 def run_naukri_daily_batch(

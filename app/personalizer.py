@@ -177,12 +177,30 @@ def compute_job_match(
 
     title_low = (title or "").lower()
     has_dotnet_in_title = any(k in title_low for k in (".net", "asp.net", "dotnet", "c#"))
-    unrelated_title = any(
+    non_dev_title = any(
         bad in title_low
         for bad in (
             "qa ",
+            " qa",
             "quality assurance",
             "tester",
+            "automation test",
+            "test engineer",
+            "sdet",
+            "manual test",
+            "support engineer",
+            "technical support",
+            "intern",
+            "scrum master",
+            "product manager",
+            "business analyst",
+            "recruiter",
+            "talent acquisition",
+        )
+    )
+    unrelated_title = non_dev_title or any(
+        bad in title_low
+        for bad in (
             "data engineer",
             "salesforce",
             "sap ",
@@ -206,6 +224,8 @@ def compute_job_match(
             "mlops",
             "flutter",
             "react native",
+            "site reliability",
+            "devops engineer",
         )
     )
 
@@ -238,10 +258,59 @@ def compute_job_match(
         skill_score = min(skill_score, 35.0)
 
     total = max(5, min(99, round(skill_score + role_score)))
+    # QA / Testing / Support / Non-dev roles must never pass high-match threshold even when C# appears
+    if non_dev_title:
+        total = min(total, 38)
     # Prevent unrelated non-.NET roles (e.g. Rails/React/Staff Infra) from passing 60% just via JS/CI/CD/REST keywords
     if is_dotnet_profile and not has_dotnet_anywhere:
         total = min(total, 54)
     return total, matched, missing
+
+
+def is_preferred_geo(location: str, title: str = "", description: str = "") -> bool:
+    """Keep India (Noida/Gurgaon/NCR/Hybrid) + Remote globally (Gulf, Germany, UK, US, Vietnam) cleanly."""
+    loc_title = f"{location or ''} {title or ''}".lower()
+    full_low = f"{loc_title} {(description or '')[:1200]}".lower()
+
+    india_markers = (
+        "india", "noida", "gurgaon", "gurugram", "delhi", "ncr", "bengaluru",
+        "bangalore", "pune", "hyderabad", "chennai", "mumbai", "kolkata", "chandigarh", "wfh",
+    )
+    if any(m in loc_title for m in india_markers):
+        return True
+
+    worldwide_markers = ("worldwide", "anywhere", "global", "remote worldwide", "remote anywhere", "work from anywhere")
+    if any(m in full_low for m in worldwide_markers):
+        return True
+
+    # Reject unrelated countries or strictly locked foreign onsite/citizenship jobs
+    blocked_locks = (
+        "us only", "usa only", "u.s. only", "u.s. citizens", "us citizens",
+        "us work authorization", "security clearance", "eu citizens only",
+        "uk only", "uk residents", "germany only", "work permit", "canada only",
+        "(latam)", "latam", "brazil", "mexico", "bulgaria", "poland", "programista",
+        "romania", "serbia", "ukraine", "argentina", "australia only",
+        "los angeles only", "new york only", "san francisco only",
+    )
+    if any(b in full_low for b in blocked_locks):
+        return False
+
+    # Unrelated country mentioned directly in location/title (e.g. "Canada", "New Orleans, LA, US")
+    if any(c in loc_title for c in ("canada", "new orleans", "brooklyn, nyc", "texas", "california", "ontario", "toronto")):
+        return False
+
+    is_onsite = any(o in full_low for o in ("onsite", "on-site", "in-person", "in office"))
+    focus_remote_regions = (
+        "gulf", "uae", "dubai", "abu dhabi", "qatar", "saudi", "riyadh", "oman", "bahrain", "kuwait",
+        "germany", "berlin", "munich", "hamburg", "frankfurt",
+        "uk", "united kingdom", "london",
+        "vietnam", "ho chi minh", "hanoi",
+        "usa", "united states", ", us", "us remote", "remote (us",
+    )
+    if any(r in loc_title for r in focus_remote_regions):
+        return (not is_onsite) and ("remote" in full_low)
+
+    return not is_onsite
 
 
 def extract_hr_emails(text: str) -> list[str]:
@@ -485,6 +554,11 @@ def compose_human_email(
 
     body_lines = [greeting, "", opener, "", pitch]
 
+    # Add crisp JD-aligned hook if matched skills are known and not redundant
+    top_jd_skills = [s.strip() for s in (matched_skills or []) if s.strip()][:3]
+    if top_jd_skills:
+        body_lines.extend(["", f"My day-to-day backend delivery in {', '.join(top_jd_skills)} aligns closely with what you're looking for."])
+
     bullets = _format_competency_bullets(prioritized_skills)
     if bullets:
         body_lines.extend(["", "Key technical competencies:", ""])
@@ -516,6 +590,47 @@ def compose_human_email(
     signoff = random.choice(["Best regards,", "Warm regards,", "Thanks & regards,"])
     body_lines.extend(["", signoff, full_name])
     return subject, "\n".join(body_lines)
+
+
+def compose_followup_email(
+    profile: dict[str, Any],
+    recipient_name: str,
+    company: str,
+    role_title: str,
+    original_subject: str = "",
+) -> tuple[str, str]:
+    """Compose a polite, concise 4-day follow-up email referencing the initial application."""
+    full_name = (profile.get("full_name") or "Nishant Upadhyay").strip()
+    raw_target = (profile.get("target_role") or "ASP.NET Core Developer").split("/")[0].strip()
+    notice = (profile.get("notice_period") or "Immediate / 15 Days").strip()
+    exp = (profile.get("experience_years") or "3").strip().rstrip("+")
+    company_clean = _clean_company_label(company)
+    target_opening = _clean_role_title(role_title, raw_target)
+
+    first_name = recipient_name.strip().split()[0] if recipient_name.strip() else ""
+    if first_name and first_name.lower() not in ("team", "hr", "hiring", "recruiter", "sir", "madam"):
+        greeting = f"Hi {first_name},"
+    elif company_clean:
+        greeting = f"Hi {company_clean} Team,"
+    else:
+        greeting = "Hi Hiring Team,"
+
+    subj = f"Re: {original_subject.strip()}" if original_subject.strip() else f"Following up: {target_opening} Application — {full_name}"
+    if subj.lower().startswith("re: re:"):
+        subj = subj[4:]
+
+    at_co = f" at {company_clean}" if company_clean else ""
+    body = "\n".join([
+        greeting,
+        "",
+        f"Hope you're having a good week. I'm following up briefly on my application for the {target_opening} role{at_co} sent a few days ago.",
+        "",
+        f"With {exp}+ years building production ASP.NET Core, C#, and SQL Server systems (notice period: {notice}), I'd appreciate a quick 10-minute chat if the position is still active. My resume is attached again for convenience.",
+        "",
+        "Best regards,",
+        full_name,
+    ])
+    return subj, body
 
 
 def compose_linkedin_outreach(

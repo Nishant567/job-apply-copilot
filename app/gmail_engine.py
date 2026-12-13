@@ -15,6 +15,7 @@ from typing import Any
 
 from .config import EMAIL_DELAY_RANGE, RESUMES_DIR
 from .db import Database, now_local_str
+from .personalizer import compose_followup_email
 
 
 def check_gmail_cli_available() -> bool:
@@ -254,3 +255,38 @@ def dispatch_single_email(
 def compute_human_email_delay() -> float:
     """Return randomized delay in seconds between human-paced email sends."""
     return random.uniform(*EMAIL_DELAY_RANGE)
+
+
+def queue_due_followups(db: Database, days_wait: int = 4, max_followups: int = 3) -> int:
+    """Queue polite 4-day follow-up emails for past applications with no follow-up yet."""
+    profile = db.get_profile()
+    due = db.list_followup_candidates(days_wait=days_wait, limit=max_followups)
+    queued = 0
+    for orig in due:
+        subj, body = compose_followup_email(
+            profile,
+            recipient_name=orig.get("recipient_name", ""),
+            company=orig.get("company", ""),
+            role_title=orig.get("role_title", ""),
+            original_subject=orig.get("subject", ""),
+        )
+        db.add_email_item(
+            {
+                "job_id": orig.get("job_id"),
+                "recipient_email": orig["recipient_email"],
+                "recipient_name": orig.get("recipient_name", ""),
+                "hr_phone": orig.get("hr_phone", ""),
+                "company": orig.get("company", ""),
+                "role_title": orig.get("role_title", ""),
+                "subject": subj,
+                "body": body,
+                "attachment_path": profile.get("resume_path") or orig.get("attachment_path") or "",
+                "status": "approved",
+                "send_method": "followup_pending",
+            },
+            allow_duplicate=True,
+        )
+        queued += 1
+    if queued:
+        db.log_activity("gmail", "Queued 4-day follow-ups", "info", f"{queued} follow-up email(s) prepared")
+    return queued

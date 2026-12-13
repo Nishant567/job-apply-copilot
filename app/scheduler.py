@@ -40,9 +40,9 @@ class DailyCloudScheduler:
         """Execute one full cloud cycle safely without ever hanging on interactive human prompts."""
         from cloud_runner import fetch_public_matching_jobs, send_daily_summary_email
         from app.contact_harvester import harvest_public_web_contacts, harvest_via_google_browser
-        from app.gmail_engine import compute_human_email_delay, dispatch_single_email
+        from app.gmail_engine import compute_human_email_delay, dispatch_single_email, queue_due_followups
         from app.linkedin_engine import run_linkedin_daily_batch, search_linkedin_hiring_posts, search_linkedin_people
-        from app.naukri_engine import run_naukri_daily_batch
+        from app.naukri_engine import refresh_naukri_profile, run_naukri_daily_batch
         from app.platforms_engine import search_all_platforms
 
         today_ist = datetime.now(IST).strftime("%Y-%m-%d")
@@ -82,6 +82,7 @@ class DailyCloudScheduler:
             nonlocal portal_report
             proxy = _UnattendedWorkerProxy(worker)
             try:
+                ref_res = refresh_naukri_profile(page, proxy, self.db)  # type: ignore[arg-type]
                 p_sum = search_all_platforms(
                     page,
                     proxy,  # type: ignore[arg-type]
@@ -96,6 +97,7 @@ class DailyCloudScheduler:
                 l_sent = run_linkedin_daily_batch(page, proxy, self.db)  # type: ignore[arg-type]
                 portal_report = {
                     "ran": True,
+                    "naukri_refreshed": bool(ref_res.get("ok")),
                     "portals": p_sum,
                     "portal_applied": {"applied": int(n_app.get("applied") or 0)},
                     "google_harvest": g_harv.get("found_emails", 0),
@@ -111,6 +113,7 @@ class DailyCloudScheduler:
             if self.worker.submit("Scheduled Daily Cloud Run", _cloud_browser_job):
                 done_evt.wait(timeout=600)
 
+        queue_due_followups(self.db, days_wait=4, max_followups=3)
         usage = self.db.get_daily_usage()
         remaining = usage["gmail"]["remaining"]
         candidates = [
