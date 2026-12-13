@@ -182,7 +182,14 @@ def human_type(locator: Locator, text: str, clear_first: bool = True) -> None:
     locator.click(timeout=5000)
     human_delay(0.2, 0.5)
     if clear_first:
-        locator.fill("", timeout=3000)
+        try:
+            locator.fill("", timeout=2500)
+        except Exception:
+            try:
+                locator.press("Control+A")
+                locator.press("Backspace")
+            except Exception:
+                pass
         human_delay(0.15, 0.35)
     for ch in text:
         locator.type(ch, delay=random.randint(35, 115))

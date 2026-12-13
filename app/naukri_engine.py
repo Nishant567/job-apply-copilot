@@ -510,31 +510,61 @@ def _try_answer_naukri_chatbot(
     db: Database | None = None,
     job: dict[str, Any] | None = None,
 ) -> tuple[int, str]:
-    """Safely answer deterministic Naukri/portal chatbot questions (text, radio, chips, select); return (answered, unanswered_question)."""
+    """Safely answer deterministic Naukri/portal chatbot questions (text, contenteditable, radio, chips, select)."""
     answered = 0
     unanswered_q = ""
+    noise = {"type message", "type message here...", "save", "send", "skip", "next", "submit", "apply", "hi"}
+    drawer_selector = (
+        ".chatbot_DrawerContentWrapper, div[class*='chatbot_Drawer' i], "
+        "div[id*='chatbot' i]:has([class*='bot' i]), div[class*='apply-drawer' i], "
+        "[role='dialog']:has-text('Apply')"
+    )
     for _ in range(7):
         if _is_naukri_apply_confirmed(page):
             break
 
+        drawer = None
+        drawer_text = ""
         try:
-            drawer = page.locator(
-                ".chatbot_DrawerContentWrapper, [id*='chatbot'], [class*='chatbot'], [class*='apply-drawer'], [role='dialog']:has-text('Apply')"
-            ).last
-            drawer_text = (drawer.inner_text(timeout=1200) or "").strip()
+            cands = page.locator(drawer_selector)
+            for ci in range(min(cands.count(), 4)):
+                cand = cands.nth(ci)
+                if cand.is_visible(timeout=400):
+                    txt = (cand.inner_text(timeout=900) or "").strip()
+                    if len(txt) > len(drawer_text):
+                        drawer = cand
+                        drawer_text = txt
         except Exception:
             break
-        if not drawer_text:
+        if drawer is None or not drawer_text:
+            # Fallback: if Naukri rendered chatbot without Drawer class, grab panel containing Type message / Save
+            try:
+                fallback = page.locator("div:has([placeholder*='Type message' i]):has(button:has-text('Save'))").last
+                if fallback.count() > 0 and fallback.is_visible(timeout=500):
+                    drawer = fallback
+                    drawer_text = (fallback.inner_text(timeout=900) or "").strip()
+            except Exception:
+                pass
+        if drawer is None or not drawer_text:
             break
 
-        # Ignore pure UI control strings to isolate actual question prompt
-        noise = {"type message", "save", "send", "skip", "next", "submit", "apply"}
-        lines = [ln.strip() for ln in drawer_text.splitlines() if ln.strip() and ln.strip().lower() not in noise]
-        if not lines:
-            break
-        # Pick the last line containing '?' or the last prompt line before options
-        q_candidates = [ln for ln in lines if "?" in ln or ":" in ln or len(ln) > 12]
-        q_text = q_candidates[-1] if q_candidates else lines[-1]
+        # Extract the latest bot message specifically if available, else last question line in drawer
+        q_text = ""
+        try:
+            bot_msgs = drawer.locator("[class*='botMsg' i], [class*='bot' i] span, [class*='message' i]")
+            for mi in range(bot_msgs.count() - 1, -1, -1):
+                mt = (bot_msgs.nth(mi).inner_text(timeout=300) or "").strip()
+                if mt and mt.lower() not in noise and "thank you for showing interest" not in mt.lower() and len(mt) > 6:
+                    q_text = mt
+                    break
+        except Exception:
+            pass
+        if not q_text:
+            lines = [ln.strip() for ln in drawer_text.splitlines() if ln.strip() and ln.strip().lower() not in noise]
+            if not lines:
+                break
+            q_candidates = [ln for ln in lines if ("?" in ln or ":" in ln or len(ln) > 12) and "thank you for showing interest" not in ln.lower()]
+            q_text = q_candidates[-1] if q_candidates else lines[-1]
 
         answer = _resolve_chatbot_answer(q_text, profile)
         if not answer:
@@ -570,7 +600,7 @@ def _try_answer_naukri_chatbot(
                     or (answer.lower() in opt_txt and len(answer) >= 3)
                 ):
                     human_click(page, opt)
-                    save_btn = drawer.locator("button:has-text('Save'), button:has-text('Next'), button:has-text('Submit')").last
+                    save_btn = drawer.locator("button:has-text('Save'), button:has-text('Next'), button:has-text('Submit'), div[class*='save' i]:has-text('Save')").last
                     try:
                         if save_btn.is_visible(timeout=600) and save_btn.is_enabled(timeout=400):
                             human_click(page, save_btn)
@@ -605,24 +635,32 @@ def _try_answer_naukri_chatbot(
         except Exception:
             pass
 
-        # 3. Try text/number input or textarea inside drawer
+        # 3. Try text/number input, textarea, or contenteditable inside drawer (fallback to page chatbot input)
         try:
-            inp = drawer.locator(
-                "input[type='text'], input[type='number'], input:not([type='hidden']):not([type='radio']):not([type='checkbox']), textarea"
-            ).last
+            inp_sel = (
+                "input[placeholder*='Type message' i], input[type='text'], input[type='number'], "
+                "input:not([type='hidden']):not([type='radio']):not([type='checkbox']), "
+                "textarea, [contenteditable='true']"
+            )
+            inp = drawer.locator(inp_sel).last
+            if inp.count() == 0 or not inp.is_visible(timeout=600):
+                inp = page.locator("[class*='chatbot' i] [contenteditable='true'], [placeholder*='Type message' i]").last
             if not inp.is_visible(timeout=900):
                 unanswered_q = q_text
                 if db is not None and job is not None:
                     db.record_missing_question(job.get("source") or "naukri", job.get("company", ""), job.get("title", ""), page.url or job.get("job_url", ""), unanswered_q)
                 break
             human_type(inp, answer)
-            save_btn = drawer.locator("button:has-text('Save'), button:has-text('Send'), button:has-text('Next'), button[type='submit']").last
+            human_delay(0.3, 0.6)
+            save_btn = drawer.locator("button:has-text('Save'), button:has-text('Send'), button:has-text('Next'), button[type='submit'], div[class*='save' i]:has-text('Save')").last
+            if save_btn.count() == 0 or not save_btn.is_visible(timeout=500):
+                save_btn = page.locator("[class*='chatbot' i] button:has-text('Save'), [class*='chatbot' i] div:text-is('Save')").last
             if save_btn.is_visible(timeout=800) and save_btn.is_enabled(timeout=500):
                 human_click(page, save_btn)
             else:
                 inp.press("Enter")
             answered += 1
-            human_delay(1.2, 2.1)
+            human_delay(1.3, 2.2)
         except Exception:
             unanswered_q = q_text
             if db is not None and job is not None:
