@@ -18,6 +18,7 @@ import os
 import smtplib
 import time
 import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Any
 
@@ -417,10 +418,22 @@ def run_daily_cloud_cycle(
     skip_portals: bool = False,
     no_delay: bool = False,
     send_summary: bool = True,
+    once_daily: bool = False,
 ) -> dict[str, Any]:
     """Execute one full unattended daily cycle."""
     ensure_directories()
     database = db or Database()
+    today_ist = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d")
+    if once_daily:
+        already = any(
+            lg.get("channel") == "cloud_runner"
+            and lg.get("action") == "Daily Cloud Cycle"
+            and lg.get("status") == "success"
+            and str(lg.get("details") or "").startswith(today_ist)
+            for lg in database.list_logs(limit=40)
+        )
+        if already:
+            return {"skipped": True, "reason": f"Already ran today ({today_ist})", "sent_count": 0}
     profile = _hydrate_profile_from_env(database)
 
     if skip_feeds:
@@ -461,6 +474,13 @@ def run_daily_cloud_cycle(
             profile, sent_count, sent_details, high_matches, feed_counts, errors, portal_report, harvest_report
         )
 
+    database.log_activity(
+        "cloud_runner",
+        "Daily Cloud Cycle",
+        "success",
+        f"{today_ist} | sent={sent_count}, matches={len(high_matches)}",
+    )
+
     return {
         "sent_count": sent_count,
         "high_matches_found": len(high_matches),
@@ -484,6 +504,7 @@ def main() -> None:
     parser.add_argument("--skip-portals", action="store_true")
     parser.add_argument("--no-delay", action="store_true")
     parser.add_argument("--no-summary", action="store_true")
+    parser.add_argument("--once-daily", action="store_true")
     args = parser.parse_args()
 
     result = run_daily_cloud_cycle(
@@ -491,6 +512,7 @@ def main() -> None:
         skip_portals=args.skip_portals,
         no_delay=args.no_delay,
         send_summary=not args.no_summary,
+        once_daily=args.once_daily,
     )
     print(json.dumps(result, indent=2))
 

@@ -2,8 +2,10 @@ name: Daily 24x7 Job Apply Runner
 
 on:
   schedule:
-    # Runs automatically every day at 10:00 AM IST (04:30 UTC) even when your laptop is OFF
-    - cron: "30 4 * * *"
+    # Off-peak staggered slots around 10:00 AM - 12:53 PM IST (once-daily guard prevents duplicate runs)
+    - cron: "17 4 * * *"
+    - cron: "47 5 * * *"
+    - cron: "23 7 * * *"
   workflow_dispatch:
 
 permissions:
@@ -43,7 +45,12 @@ jobs:
           RESUME_SUMMARY: ${{ secrets.RESUME_SUMMARY }}
           RESUME_PDF_B64: ${{ secrets.RESUME_PDF_B64 }}
           CLOUD_SESSION_B64: ${{ secrets.CLOUD_SESSION_B64 }}
-        run: python cloud_runner.py
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            python cloud_runner.py --once-daily
+          else
+            python cloud_runner.py
+          fi
 
       - name: Save updated daily history so no company is contacted twice
         run: |

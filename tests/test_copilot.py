@@ -412,6 +412,13 @@ class CopilotTests(unittest.TestCase):
         self.assertTrue(res["summary_sent"])
         self.assertGreaterEqual(mock_smtp.return_value.__enter__.return_value.send_message.call_count, 2)
 
+        # Second --once-daily call on same IST day must skip cleanly without duplicate send
+        res2 = run_daily_cloud_cycle(
+            db=self.db, skip_feeds=True, no_delay=True, send_summary=True, once_daily=True
+        )
+        self.assertTrue(res2.get("skipped"))
+        self.assertEqual(res2.get("sent_count"), 0)
+
     def test_multiplatform_urls_and_daily_portal_limits(self) -> None:
         from app.config import PLATFORM_DAILY_LIMITS
         from app.platforms_engine import PLATFORM_SPECS, build_platform_search_url
