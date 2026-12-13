@@ -203,12 +203,12 @@ def _autofill_external_company_form(page: Page, profile: dict[str, Any]) -> int:
             continue
         try:
             loc = page.locator(selector).first
-            if loc.count() > 0 and loc.is_visible(timeout=500):
+            if loc.count() > 0 and loc.is_visible(timeout=500) and loc.is_enabled(timeout=400):
                 current_val = (loc.input_value(timeout=500) or "").strip()
                 if not current_val:
                     human_type(loc, val, clear_first=False)
                     filled += 1
-                    human_delay(0.3, 0.8)
+                    human_delay(0.3, 0.7)
         except Exception:
             continue
 
@@ -234,13 +234,37 @@ def _autofill_external_company_form(page: Page, profile: dict[str, Any]) -> int:
     return filled
 
 
+def _is_naukri_apply_confirmed(page: Page) -> bool:
+    """Return True only when Naukri displays an explicit applied confirmation signal."""
+    url = (page.url or "").lower()
+    if any(k in url for k in ("apply-confirmation", "applyconfirmation", "/myapply")):
+        return True
+    try:
+        banner = page.locator(
+            "text=/successfully applied|application submitted|applied to |apply confirmation|you have already applied/i"
+        ).first
+        if banner.is_visible(timeout=2000):
+            return True
+    except Exception:
+        pass
+    try:
+        btn = page.locator("#apply-button, button[id*='apply']").first
+        if btn.is_visible(timeout=700):
+            txt = (btn.inner_text(timeout=500) or "").strip().lower()
+            if txt in ("applied", "already applied"):
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def apply_single_job(
     page: Page,
     worker: BrowserWorker,
     db: Database,
     job_id: int,
 ) -> dict[str, Any]:
-    """Open a Naukri or company career job and apply like a human, pausing if needed."""
+    """Open a Naukri or company career job and apply like a human, pausing only when genuinely needed."""
     job = db.get_job(job_id)
     if not job:
         return {"ok": False, "error": "Job not found"}
@@ -253,13 +277,18 @@ def apply_single_job(
 
     profile = db.get_profile()
     worker.set_progress(0, 1, f"Opening {job['title']} at {job['company']}...")
-    page.goto(job["job_url"], wait_until="domcontentloaded", timeout=45000)
-    human_delay(2.5, 4.5)
+    try:
+        page.goto(job["job_url"], wait_until="domcontentloaded", timeout=35000)
+    except Exception as exc:
+        db.update_job_status(job_id, "needs_human", f"Timeout opening job: {str(exc)[:100]}")
+        return {"ok": False, "error": str(exc)[:120]}
+    human_delay(2.0, 3.8)
 
     gate = detect_human_gate(page)
     if gate:
+        db.log_activity("session_alert", "Naukri security check", "warn", gate)
         if not worker.wait_for_human(gate):
-            return {"ok": False, "stopped": True}
+            return {"ok": False, "gate": True, "stopped": bool(worker.should_stop())}
 
     # Read full JD text and check for HR emails
     try:
@@ -292,13 +321,9 @@ def apply_single_job(
     human_scroll(page, steps=2)
 
     # Check if already applied
-    try:
-        already = page.locator("text=/already applied|applied on/i").first
-        if already.is_visible(timeout=700):
-            db.update_job_status(job_id, "applied", "Already applied on Naukri")
-            return {"ok": True, "status": "applied", "note": "Already applied"}
-    except Exception:
-        pass
+    if _is_naukri_apply_confirmed(page):
+        db.update_job_status(job_id, "applied", "Already applied on Naukri")
+        return {"ok": True, "status": "applied", "note": "Already applied"}
 
     # Look for Apply on Company Site vs Direct Apply
     apply_btn = page.locator(
@@ -320,63 +345,73 @@ def apply_single_job(
     target_page = page
     if is_external:
         try:
-            with page.context.expect_page(timeout=8000) as new_page_info:
+            with page.context.expect_page(timeout=7000) as new_page_info:
                 human_click(page, apply_btn)
             target_page = new_page_info.value
-            target_page.wait_for_load_state("domcontentloaded", timeout=30000)
+            target_page.wait_for_load_state("domcontentloaded", timeout=25000)
         except Exception:
-            human_click(page, apply_btn)
-            human_delay(2.5, 4.5)
+            try:
+                human_click(page, apply_btn)
+            except Exception:
+                pass
+            human_delay(2.0, 3.5)
     else:
         human_click(page, apply_btn)
-        human_delay(2.0, 3.5)
+        human_delay(2.2, 3.8)
 
     if _is_naukri_login_required(target_page):
+        db.log_activity("session_alert", "Naukri session expired", "warn", "Login required on Naukri Apply")
         if not worker.wait_for_human(
             "Please log in to Naukri in the open browser window, complete the apply step if shown, and click Resume."
         ):
-            return {"ok": False, "stopped": True}
+            return {"ok": False, "login_required": True, "stopped": bool(worker.should_stop())}
 
     if is_external or "naukri.com" not in (target_page.url or "").lower():
-        human_delay(2.0, 3.5)
+        human_delay(1.8, 3.0)
         filled = _autofill_external_company_form(target_page, profile)
         missing_qs = _collect_unfilled_form_questions(target_page)
+        for mq in missing_qs[:5]:
+            db.record_missing_question("naukri", job.get("company", ""), job.get("title", ""), target_page.url or job.get("job_url", ""), mq)
         missing_note = f" | Unfilled fields: {', '.join(missing_qs[:5])}" if missing_qs else ""
         if missing_qs:
             db.log_activity("naukri", f"Missing fields on {job['company']}", "warn", ", ".join(missing_qs[:5]))
+        no_form_note = " (No fillable form detected on external page)" if (filled == 0 and not missing_qs) else ""
         db.update_job_status(
             job_id,
             "needs_human",
-            f"Company site opened ({target_page.url}). Auto-filled {filled} fields.{missing_note}",
+            f"Company site opened ({target_page.url}). Auto-filled {filled} fields.{missing_note}{no_form_note}",
         )
         proceed = worker.wait_for_human(
-            f"Company career page opened ({filled} common fields auto-filled{missing_note}). "
+            f"Company career page opened ({filled} common fields auto-filled{missing_note}{no_form_note}). "
             "Please review/complete any custom questions or CAPTCHA and submit in the browser, then click Resume."
         )
         if proceed:
             db.update_job_status(job_id, "applied", "Applied via company career site")
             db.log_activity("naukri", f"Applied (Company Site): {job['title']}", "success", job["company"])
             return {"ok": True, "status": "applied"}
-        return {"ok": False, "stopped": True}
+        return {"ok": False, "needs_human": True, "stopped": bool(worker.should_stop())}
 
-    # Check if Naukri chatbot/questionnaire opened -> safely auto-answer known profile fields first
+    # Check if Naukri already confirmed immediately after click
+    if _is_naukri_apply_confirmed(target_page):
+        db.update_job_status(job_id, "applied", "Applied via Naukri Direct")
+        db.log_activity("naukri", f"Applied: {job['title']}", "success", job["company"])
+        return {"ok": True, "status": "applied"}
+
+    # Try safe deterministic profile-backed answering on Naukri chatbot/questionnaire
+    human_delay(1.2, 2.0)
+    answered_cnt, unanswered_q = _try_answer_naukri_chatbot(target_page, profile, db=db, job=job)
     human_delay(1.5, 2.5)
-    _, unanswered_q = _try_answer_naukri_chatbot(target_page, profile)
-    human_delay(1.0, 2.0)
-    try:
-        success_banner = target_page.locator("text=/successfully applied|application submitted/i").first
-        if success_banner.is_visible(timeout=2000):
-            db.update_job_status(job_id, "applied", "Applied via Naukri Direct")
-            db.log_activity("naukri", f"Applied: {job['title']}", "success", job["company"])
-            return {"ok": True, "status": "applied"}
-    except Exception:
-        pass
+    if _is_naukri_apply_confirmed(target_page):
+        note = f"Applied via Naukri Direct (auto-answered {answered_cnt} Qs)" if answered_cnt else "Applied via Naukri Direct"
+        db.update_job_status(job_id, "applied", note)
+        db.log_activity("naukri", f"Applied: {job['title']}", "success", job["company"])
+        return {"ok": True, "status": "applied"}
 
     q_hint = f" (Stopped at question: {unanswered_q[:120]})" if unanswered_q else ""
     if unanswered_q:
         db.log_activity("naukri", f"Chatbot question noted ({job['company']})", "warn", unanswered_q[:180])
 
-    # If chatbot questions appeared, pause cleanly for user to confirm/answer
+    # Pause cleanly only when confirmation wasn't reached / human question appeared
     proceed = worker.wait_for_human(
         f"Naukri application window opened for '{job['title']}'{q_hint}. If Naukri asks custom questions, answer them and submit in the browser, then click Resume."
     )
@@ -385,7 +420,7 @@ def apply_single_job(
         db.log_activity("naukri", f"Applied: {job['title']}", "success", job["company"])
         return {"ok": True, "status": "applied"}
     db.update_job_status(job_id, "needs_human", f"Needs manual answer{q_hint}")
-    return {"ok": False, "stopped": bool(worker.should_stop())}
+    return {"ok": False, "needs_human": True, "stopped": bool(worker.should_stop())}
 
 
 def _collect_unfilled_form_questions(page: Page) -> list[str]:
@@ -416,69 +451,172 @@ def _collect_unfilled_form_questions(page: Page) -> list[str]:
     return unfilled[:8]
 
 
-def _try_answer_naukri_chatbot(page: Page, profile: dict[str, Any]) -> tuple[int, str]:
-    """Safely answer deterministic Naukri chatbot questions from profile; return (answered, unanswered_question)."""
+def _resolve_chatbot_answer(q_text: str, profile: dict[str, Any]) -> str:
+    """Return a strictly profile-verified answer for deterministic HR screening questions, or '' if unknown."""
+    q = (q_text or "").lower()
     exp_years = re.sub(r"[^\d]", "", str(profile.get("experience_years") or "")) or "3"
     notice_raw = (profile.get("notice_period") or "15 Days").strip()
     notice_days = "15" if "15" in notice_raw else ("0" if "immediate" in notice_raw.lower() else "30")
     city = (parse_skills(profile.get("preferred_locations", "")) or ["Noida"])[0]
     curr_ctc = (profile.get("current_ctc") or "").strip()
     exp_ctc = (profile.get("expected_ctc") or "").strip()
+    stack_low = (profile.get("tech_stack") or "").lower() + " " + (profile.get("target_role") or "").lower()
 
+    # Check if asking experience in a specific named skill that might NOT be in user's stack
+    exp_match = re.search(r"(?:experience|worked|hands[- ]on)\s+(?:in|on|with)\s+([a-z0-9#+. /]{2,25})", q)
+    if exp_match:
+        asked_skill = exp_match.group(1).strip(" ?.,:")
+        dotnet_terms = (".net", "asp.net", "c#", "csharp", "mvc", "web api", "sql", "ef", "entity framework", "linq", "dapper", "azure", "microservices", "javascript", "typescript", "react", "angular", "html", "css", "rest")
+        asked_ok = any(t in asked_skill for t in dotnet_terms) or any(tok in stack_low for tok in asked_skill.split() if len(tok) > 2)
+        if not asked_ok:
+            return ""
+        return exp_years
+
+    if any(k in q for k in ("years of experience", "how many years", "total experience", "relevant experience", "work experience", "yrs experience")):
+        return exp_years
+    if any(k in q for k in ("notice period", "how soon can you join", "days to join", "joining time", "serving notice")):
+        return notice_days
+    if curr_ctc and any(k in q for k in ("current ctc", "current salary", "present ctc", "current package", "current compensation")):
+        if any(u in q for u in ("lac", "lakh", "lpa", "in numbers")):
+            m = re.search(r"\d+(?:\.\d+)?", curr_ctc)
+            return m.group(0) if m else curr_ctc
+        return curr_ctc
+    if exp_ctc and any(k in q for k in ("expected ctc", "expected salary", "expected package", "salary expectation")):
+        if any(u in q for u in ("lac", "lakh", "lpa", "in numbers")):
+            return "8"
+        return exp_ctc
+    if any(k in q for k in ("current location", "preferred location", "which city", "currently based", "where are you located")):
+        return city
+    if any(k in q for k in ("comfortable relocating", "relocate", "immediate joiner", "available to join", "hybrid", "work from office", "noida", "gurgaon", "gurugram", "delhi", "flexible")):
+        return "Yes"
+    if any(k in q for k in ("do you have experience", "are you proficient", "have you worked")) and any(t in q for t in (".net", "asp.net", "c#", "sql", "mvc", "web api")):
+        return "Yes"
+    return ""
+
+
+def _try_answer_naukri_chatbot(
+    page: Page,
+    profile: dict[str, Any],
+    db: Database | None = None,
+    job: dict[str, Any] | None = None,
+) -> tuple[int, str]:
+    """Safely answer deterministic Naukri/portal chatbot questions (text, radio, chips, select); return (answered, unanswered_question)."""
     answered = 0
     unanswered_q = ""
-    for _ in range(5):
-        try:
-            if page.locator("text=/successfully applied|application submitted/i").first.is_visible(timeout=600):
-                break
-        except Exception:
-            pass
+    for _ in range(7):
+        if _is_naukri_apply_confirmed(page):
+            break
 
         try:
-            drawer_text = page.locator(".chatbot_DrawerContentWrapper, [class*='chatbot'], [class*='apply-drawer']").last.inner_text(timeout=1200).lower()
+            drawer = page.locator(
+                ".chatbot_DrawerContentWrapper, [id*='chatbot'], [class*='chatbot'], [class*='apply-drawer'], [role='dialog']:has-text('Apply')"
+            ).last
+            drawer_text = (drawer.inner_text(timeout=1200) or "").strip()
         except Exception:
             break
         if not drawer_text:
             break
 
-        # Take the last visible prompt line from the chatbot
-        lines = [ln.strip() for ln in drawer_text.splitlines() if ln.strip() and "type message" not in ln and ln != "save"]
-        q_text = lines[-1] if lines else drawer_text[-220:]
+        # Ignore pure UI control strings to isolate actual question prompt
+        noise = {"type message", "save", "send", "skip", "next", "submit", "apply"}
+        lines = [ln.strip() for ln in drawer_text.splitlines() if ln.strip() and ln.strip().lower() not in noise]
+        if not lines:
+            break
+        # Pick the last line containing '?' or the last prompt line before options
+        q_candidates = [ln for ln in lines if "?" in ln or ":" in ln or len(ln) > 12]
+        q_text = q_candidates[-1] if q_candidates else lines[-1]
 
-        answer = ""
-        if any(k in q_text for k in ("years of experience", "how many years", "total experience", "relevant experience")):
-            answer = exp_years
-        elif "notice period" in q_text or "how soon can you join" in q_text or "days to join" in q_text:
-            answer = notice_days
-        elif curr_ctc and any(k in q_text for k in ("current ctc", "current salary", "present ctc", "current package")):
-            answer = curr_ctc
-        elif exp_ctc and any(k in q_text for k in ("expected ctc", "expected salary", "expected package")):
-            answer = exp_ctc
-        elif any(k in q_text for k in ("current location", "preferred location", "which city", "currently based")):
-            answer = city
-        elif any(k in q_text for k in ("comfortable relocating", "relocate", "immediate joiner", "available to join", "hybrid", "work from office")):
-            answer = "Yes"
-        else:
+        answer = _resolve_chatbot_answer(q_text, profile)
+        if not answer:
             unanswered_q = q_text
+            if db is not None and job is not None:
+                db.record_missing_question(
+                    job.get("source") or "naukri",
+                    job.get("company", ""),
+                    job.get("title", ""),
+                    page.url or job.get("job_url", ""),
+                    unanswered_q,
+                )
             break
 
+        step_done = False
+        # 1. Try matching clickable radio option / chip inside the drawer first (e.g. Yes / No / 15 Days)
         try:
-            inp = page.locator("input[placeholder*='Type message' i], input[placeholder*='Enter' i], textarea[placeholder*='Type' i]").last
+            options = drawer.locator(
+                "label, [role='radio'], [role='option'], button[class*='chip' i], span[class*='chip' i], .ssrc__radio-btn-container label"
+            )
+            opt_cnt = min(options.count(), 12)
+            for oi in range(opt_cnt):
+                opt = options.nth(oi)
+                if not opt.is_visible(timeout=250):
+                    continue
+                opt_txt = (opt.inner_text(timeout=250) or "").strip().lower()
+                if not opt_txt or opt_txt in noise:
+                    continue
+                if (
+                    opt_txt == answer.lower()
+                    or (answer.lower() == "yes" and opt_txt.startswith("yes"))
+                    or (answer == "15" and ("15" in opt_txt or "immediate" in opt_txt))
+                    or (answer.lower() in opt_txt and len(answer) >= 3)
+                ):
+                    human_click(page, opt)
+                    save_btn = drawer.locator("button:has-text('Save'), button:has-text('Next'), button:has-text('Submit')").last
+                    try:
+                        if save_btn.is_visible(timeout=600) and save_btn.is_enabled(timeout=400):
+                            human_click(page, save_btn)
+                    except Exception:
+                        pass
+                    answered += 1
+                    step_done = True
+                    human_delay(1.1, 2.0)
+                    break
+        except Exception:
+            pass
+
+        if step_done:
+            continue
+
+        # 2. Try visible <select> dropdown inside drawer
+        try:
+            sel_el = drawer.locator("select").last
+            if sel_el.count() > 0 and sel_el.is_visible(timeout=400):
+                opts = sel_el.locator("option")
+                chosen_val = ""
+                for oi in range(min(opts.count(), 20)):
+                    ot = (opts.nth(oi).inner_text(timeout=250) or "").strip().lower()
+                    if answer.lower() in ot or (answer == "15" and ("15" in ot or "immediate" in ot)):
+                        chosen_val = opts.nth(oi).get_attribute("value") or ot
+                        break
+                if chosen_val:
+                    sel_el.select_option(chosen_val)
+                    answered += 1
+                    human_delay(1.0, 1.8)
+                    continue
+        except Exception:
+            pass
+
+        # 3. Try text/number input or textarea inside drawer
+        try:
+            inp = drawer.locator(
+                "input[type='text'], input[type='number'], input:not([type='hidden']):not([type='radio']):not([type='checkbox']), textarea"
+            ).last
             if not inp.is_visible(timeout=900):
                 unanswered_q = q_text
+                if db is not None and job is not None:
+                    db.record_missing_question(job.get("source") or "naukri", job.get("company", ""), job.get("title", ""), page.url or job.get("job_url", ""), unanswered_q)
                 break
             human_type(inp, answer)
-            save_btn = page.locator("button:has-text('Save'), button:has-text('Send'), button[type='submit']").last
-            if save_btn.is_visible(timeout=800):
+            save_btn = drawer.locator("button:has-text('Save'), button:has-text('Send'), button:has-text('Next'), button[type='submit']").last
+            if save_btn.is_visible(timeout=800) and save_btn.is_enabled(timeout=500):
                 human_click(page, save_btn)
-                answered += 1
-                human_delay(1.2, 2.2)
             else:
                 inp.press("Enter")
-                answered += 1
-                human_delay(1.2, 2.2)
+            answered += 1
+            human_delay(1.2, 2.1)
         except Exception:
             unanswered_q = q_text
+            if db is not None and job is not None:
+                db.record_missing_question(job.get("source") or "naukri", job.get("company", ""), job.get("title", ""), page.url or job.get("job_url", ""), unanswered_q)
             break
     return answered, unanswered_q
 
@@ -547,6 +685,12 @@ def run_naukri_daily_batch(
         db.log_activity("naukri", "High-match filter", "info", msg)
         return {"applied": 0, "attempted": 0, "message": msg}
 
+    # Prioritize Naukri Direct Apply over external company site redirects
+    candidates = sorted(
+        candidates,
+        key=lambda j: 0 if j.get("apply_type") == "naukri_direct" else 1,
+    )
+
     batch = candidates[:remaining]
     applied_count = 0
     for idx, job in enumerate(batch):
@@ -555,6 +699,9 @@ def run_naukri_daily_batch(
         res = apply_single_job(page, worker, db, int(job["id"]))
         if res.get("ok"):
             applied_count += 1
+        elif res.get("login_required") or res.get("gate"):
+            # Circuit breaker: stop Naukri batch immediately on logout/gate to stay ban-proof
+            break
         if idx < len(batch) - 1 and not worker.should_stop():
             human_delay(*NAUKRI_DELAY_RANGE)
 

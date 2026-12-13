@@ -398,8 +398,8 @@ def send_daily_summary_email(
     ])
 
     if errors:
-        lines.extend(["", "=== NOTES / ATTENTION NEEDED ==="])
-        for err in errors[:6]:
+        lines.extend(["", "=== NOTES / ATTENTION NEEDED (LOGINS & QUESTIONS) ==="])
+        for err in errors[:10]:
             lines.append(f"  - {err}")
 
     lines.extend(["", "Sent automatically by Daily Job Apply Studio."])

@@ -735,6 +735,63 @@ class CopilotTests(unittest.TestCase):
         self.assertFalse(by_k["naukrigulf"]["logged_in"])
         self.assertTrue(by_k["cutshort"]["logged_in"])
 
+    def test_cutshort_shine_slugs_expired_cookies_and_naukri_qa_safeguards(self) -> None:
+        import time
+        from app.human_browser import get_saved_portal_logins, is_login_wall
+        from app.naukri_engine import _resolve_chatbot_answer
+        from app.platforms_engine import build_platform_search_url
+
+        dotnet_prof = {
+            "target_role": "ASP.NET Core Developer / .NET Software Engineer",
+            "tech_stack": "C#, ASP.NET Core 8, .NET 8, SQL Server 2022, Web API",
+            "experience_years": "3",
+            "notice_period": "Immediate / 15 Days",
+            "current_ctc": "3 LPA",
+            "expected_ctc": "6-11 LPA",
+            "preferred_locations": "Noida, Gurgaon, Hybrid, Remote",
+        }
+        self.assertEqual(build_platform_search_url("cutshort", dotnet_prof), "https://cutshort.io/jobs/dotnet-jobs")
+        shine_url = build_platform_search_url("shine", dotnet_prof)
+        self.assertIn("dotnet-developer-jobs", shine_url)
+
+        # Deterministic HR Q&A must answer profile-verified questions & refuse unknown skills
+        self.assertEqual(_resolve_chatbot_answer("How many years of experience do you have in C# / .NET?", dotnet_prof), "3")
+        self.assertEqual(_resolve_chatbot_answer("What is your notice period in days?", dotnet_prof), "15")
+        self.assertEqual(_resolve_chatbot_answer("What is your expected CTC in lacs?", dotnet_prof), "8")
+        self.assertEqual(_resolve_chatbot_answer("Are you comfortable relocating to Noida?", dotnet_prof), "Yes")
+        self.assertEqual(_resolve_chatbot_answer("How many years of experience in SAP ABAP do you have?", dotnet_prof), "")
+
+        # Persist & deduplicate missing questions cleanly
+        qid1 = self.db.record_missing_question("naukri", "Conduent", ".NET Developer", "https://naukri.com/1", "Do you have healthcare EDI 837 experience?")
+        qid2 = self.db.record_missing_question("naukri", "Conduent", ".NET Developer", "https://naukri.com/1", "Do you have healthcare EDI 837 experience?")
+        self.assertEqual(qid1, qid2)
+        self.assertEqual(len(self.db.list_missing_questions()), 1)
+
+        # Expired LinkedIn li_at cookie must NOT report logged_in=True
+        d_exp = Path(self.tmp.name) / "d_exp"
+        p_exp = Path(self.tmp.name) / "p_exp"
+        d_exp.mkdir(parents=True, exist_ok=True)
+        p_exp.mkdir(parents=True, exist_ok=True)
+        (d_exp / "cloud_session.json").write_text(
+            json.dumps(
+                {
+                    "cookies": [
+                        {"domain": ".linkedin.com", "name": "li_at", "value": "old", "expires": int(time.time()) - 3600},
+                        {"domain": ".naukri.com", "name": "nauk_at", "value": "live", "expires": int(time.time()) + 3600},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        statuses = {s["key"]: s for s in get_saved_portal_logins(data_dir=d_exp, profile_dir=p_exp)}
+        self.assertFalse(statuses["linkedin"]["logged_in"])
+        self.assertTrue(statuses["naukri"]["logged_in"])
+
+        # Login wall URL safeguard
+        fake_page = MagicMock()
+        fake_page.url = "https://www.shine.com/pages/myshine/job-apply-flow?job-apply-flow=true"
+        self.assertIsNotNone(is_login_wall(fake_page))
+
 
 if __name__ == "__main__":
     unittest.main()

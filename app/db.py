@@ -123,6 +123,18 @@ CREATE TABLE IF NOT EXISTS activity_logs (
     details TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
+
+CREATE TABLE IF NOT EXISTS missing_questions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL DEFAULT 'naukri',
+    company TEXT NOT NULL DEFAULT '',
+    job_title TEXT NOT NULL DEFAULT '',
+    job_url TEXT NOT NULL DEFAULT '',
+    question_text TEXT NOT NULL,
+    suggested_answer TEXT NOT NULL DEFAULT '',
+    resolved INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
 """
 
 
@@ -615,3 +627,52 @@ class Database:
                     "SELECT * FROM activity_logs ORDER BY id DESC LIMIT ?", (limit,)
                 ).fetchall()
             ]
+
+    def record_missing_question(
+        self,
+        source: str,
+        company: str,
+        job_title: str,
+        job_url: str,
+        question_text: str,
+    ) -> int:
+        """Persist an unanswered ATS/chatbot question once (deduplicated within 7 days)."""
+        clean_q = " ".join((question_text or "").split())[:260]
+        if not clean_q:
+            return 0
+        with self.connect() as conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM missing_questions
+                WHERE lower(question_text) = lower(?)
+                  AND datetime(created_at) >= datetime('now', 'localtime', '-7 days')
+                LIMIT 1
+                """,
+                (clean_q,),
+            ).fetchone()
+            if existing:
+                return int(existing["id"])
+            cur = conn.execute(
+                """
+                INSERT INTO missing_questions (
+                    source, company, job_title, job_url, question_text, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (source, company, job_title, job_url, clean_q, now_local_str()),
+            )
+            return int(cur.lastrowid)
+
+    def list_missing_questions(self, unresolved_only: bool = True, limit: int = 50) -> list[dict[str, Any]]:
+        query = "SELECT * FROM missing_questions WHERE 1=1"
+        if unresolved_only:
+            query += " AND resolved = 0"
+        query += " ORDER BY id DESC LIMIT ?"
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute(query, (limit,)).fetchall()]
+
+    def resolve_missing_question(self, qid: int, suggested_answer: str = "") -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE missing_questions SET resolved = 1, suggested_answer = ? WHERE id = ?",
+                (suggested_answer.strip(), qid),
+            )

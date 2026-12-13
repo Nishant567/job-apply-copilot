@@ -179,6 +179,11 @@ def create_handler(state: AppState):
                         "jobs": state.db.list_jobs(limit=120),
                         "emails": state.db.list_emails(limit=120),
                         "linkedin_contacts": state.db.list_linkedin_contacts(limit=120),
+                        "missing_questions": state.db.list_missing_questions(unresolved_only=True, limit=40),
+                        "session_alerts": [
+                            lg for lg in state.db.list_logs(limit=40)
+                            if lg.get("channel") == "session_alert"
+                        ][:8],
                         "logs": state.db.list_logs(limit=60),
                     }
                 )
@@ -190,7 +195,13 @@ def create_handler(state: AppState):
                         "worker": state.worker.get_status(),
                         "email_batch": dict(state.email_batch_status),
                         "login_statuses": get_saved_portal_logins(),
+                        "missing_questions_count": len(state.db.list_missing_questions(unresolved_only=True, limit=40)),
                     }
+                )
+
+            if path == "/api/missing-questions":
+                return self._send_json(
+                    {"ok": True, "questions": state.db.list_missing_questions(unresolved_only=True, limit=50)}
                 )
 
             return self._send_json({"error": "Unknown route"}, HTTPStatus.NOT_FOUND)
@@ -611,6 +622,12 @@ def create_handler(state: AppState):
 
             if path == "/api/emails/stop-daily":
                 state.email_batch_status["stop_requested"] = True
+                return self._send_json({"ok": True})
+
+            m_mq_resolve = re.fullmatch(r"/api/missing-questions/(\d+)/resolve", path)
+            if m_mq_resolve:
+                qid = int(m_mq_resolve.group(1))
+                state.db.resolve_missing_question(qid, str(data.get("suggested_answer") or ""))
                 return self._send_json({"ok": True})
 
             if path == "/api/linkedin/search":

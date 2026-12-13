@@ -7,6 +7,7 @@ import json
 import os
 import queue
 import random
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -72,13 +73,15 @@ _ANALYTICS_COOKIE_PREFIXES = (
     "candidate_constant", "datr", "dpr", "ig_did", "mid", "ps_", "wd", "jsessionid", "bscookie",
     "li_theme", "timezone", "lang", "li_sugr", "lidc", "lms_", "sdui_", "aam_uuid", "bcookie",
     "dfpfpt", "fptctx", "analyticssync", "usermatch", "_guid", "rt", "phpsessid",
+    "next_locale", "device_id", "guest_", "visitor_", "anonymous", "csrftoken",
 )
 _FALSE_FLAG_VALUES = {"0", "false", "null", "undefined", "guest", "no"}
 
 
 def _read_cookie_pairs(data_dir: Path = DATA_DIR, profile_dir: Path = BROWSER_PROFILE_DIR) -> list[tuple[str, str]]:
-    """Read (domain, cookie_name) pairs from saved storage_state or Chromium cookie DB safely."""
+    """Read valid non-expired (domain, cookie_name) pairs from saved storage_state or Chromium cookie DB."""
     pairs: list[tuple[str, str]] = []
+    now_epoch = time.time()
     state_file = data_dir / "cloud_session.json"
     if state_file.is_file():
         try:
@@ -87,6 +90,9 @@ def _read_cookie_pairs(data_dir: Path = DATA_DIR, profile_dir: Path = BROWSER_PR
                 dom = str(c.get("domain") or "").lower().lstrip(".")
                 name = str(c.get("name") or "")
                 val = str(c.get("value") or "").strip().lower()
+                exp = c.get("expires")
+                if isinstance(exp, (int, float)) and exp > 0 and exp < now_epoch:
+                    continue
                 if dom and name and val not in _FALSE_FLAG_VALUES:
                     pairs.append((dom, name))
         except Exception:
@@ -168,12 +174,15 @@ def human_scroll(page: Page, steps: int = 3) -> None:
 
 
 def human_type(locator: Locator, text: str, clear_first: bool = True) -> None:
-    """Type text character-by-character with realistic keystroke cadence."""
-    locator.scroll_into_view_if_needed()
-    locator.click()
+    """Type text character-by-character with bounded timeouts so obscured fields never hang 30s."""
+    try:
+        locator.scroll_into_view_if_needed(timeout=4500)
+    except Exception:
+        pass
+    locator.click(timeout=5000)
     human_delay(0.2, 0.5)
     if clear_first:
-        locator.fill("")
+        locator.fill("", timeout=3000)
         human_delay(0.15, 0.35)
     for ch in text:
         locator.type(ch, delay=random.randint(35, 115))
@@ -182,10 +191,16 @@ def human_type(locator: Locator, text: str, clear_first: bool = True) -> None:
 
 
 def human_click(page: Page, locator: Locator) -> None:
-    """Move cursor toward element with slight offset before clicking."""
-    locator.scroll_into_view_if_needed()
+    """Move cursor toward element with bounded timeouts before clicking."""
+    try:
+        locator.scroll_into_view_if_needed(timeout=4500)
+    except Exception:
+        pass
     human_delay(0.25, 0.7)
-    box = locator.bounding_box()
+    try:
+        box = locator.bounding_box(timeout=2500)
+    except Exception:
+        box = None
     if box:
         x = box["x"] + box["width"] * random.uniform(0.3, 0.7)
         y = box["y"] + box["height"] * random.uniform(0.3, 0.7)
@@ -193,7 +208,7 @@ def human_click(page: Page, locator: Locator) -> None:
         human_delay(0.12, 0.35)
         page.mouse.click(x, y)
     else:
-        locator.click()
+        locator.click(timeout=5000)
 
 
 def detect_human_gate(page: Page) -> str | None:
@@ -208,6 +223,40 @@ def detect_human_gate(page: Page) -> str | None:
     for marker in HUMAN_GATE_MARKERS:
         if marker in snippet:
             return f"Human verification needed ({marker}). Please complete it in the browser window."
+    return None
+
+
+def is_login_wall(page: Page) -> str | None:
+    """Detect portal login redirects or apply-blocking Sign-in/OTP modals safely."""
+    url = (page.url or "").lower()
+    login_url_markers = (
+        "/nlogin",
+        "/uas/login",
+        "authwall",
+        "/rio/login",
+        "/candidate/login",
+        "/jobseeker/login",
+        "/candidates/login",
+        "/myshine/login",
+        "/job-apply-flow",
+        "/accounts/login",
+    )
+    if any(m in url for m in login_url_markers) or url.rstrip("/").endswith("/login"):
+        return "Portal redirected to Login page."
+    try:
+        modal = page.locator(
+            "[role='dialog'], .modal, [class*='login' i], form[name='login-form']"
+        ).filter(has_text=re.compile(r"sign in to apply|enter otp|one time password|login to apply|continue with google|mobile number", re.I)).first
+        if modal.count() > 0 and modal.is_visible(timeout=600):
+            return "Portal opened a Login / OTP modal on Apply."
+    except Exception:
+        pass
+    try:
+        snippet = page.locator("body").inner_text(timeout=1200)[:2000].lower()
+        if any(m in snippet for m in ("sign in to apply", "already on shine ?", "login to apply", "enter your active email id")):
+            return "Sign-in / OTP required to submit application."
+    except Exception:
+        pass
     return None
 
 

@@ -58,10 +58,22 @@ def _is_linkedin_logged_out(page: Page) -> bool:
     return any(marker in url for marker in ("/login", "/uas/", "/authwall", "checkpoint/challenge"))
 
 
-def _ensure_linkedin_session(page: Page, worker: BrowserWorker, target_url: str) -> bool:
+def _ensure_linkedin_session(
+    page: Page,
+    worker: BrowserWorker,
+    target_url: str,
+    db: Database | None = None,
+) -> bool:
     page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
     human_delay(2.5, 4.5)
     if _is_linkedin_logged_out(page) or detect_human_gate(page):
+        if db is not None:
+            db.log_activity(
+                "session_alert",
+                "LinkedIn session expired or verification required",
+                "warn",
+                "Re-login in Chrome and Export Cloud Session to Codespace",
+            )
         if not worker.wait_for_human(
             "Please sign in to LinkedIn (and complete any verification) in the open browser window, then click Resume."
         ):
@@ -120,7 +132,7 @@ def _extract_connections_page(
 ) -> list[int]:
     """Extract contacts directly from My Connections page."""
     if not _ensure_linkedin_session(
-        page, worker, "https://www.linkedin.com/mynetwork/invite-connect/connections/"
+        page, worker, "https://www.linkedin.com/mynetwork/invite-connect/connections/", db=db
     ):
         return []
     human_scroll(page, steps=3)
@@ -153,7 +165,7 @@ def _extract_followers_page(
 ) -> list[int]:
     """Extract contacts from LinkedIn Followers page."""
     if not _ensure_linkedin_session(
-        page, worker, "https://www.linkedin.com/mynetwork/network-manager/people-follow/followers/"
+        page, worker, "https://www.linkedin.com/mynetwork/network-manager/people-follow/followers/", db=db
     ):
         return []
     human_scroll(page, steps=2)
@@ -186,7 +198,7 @@ def _extract_people_search(
     relationship: str,
     limit: int,
 ) -> list[int]:
-    if not _ensure_linkedin_session(page, worker, search_url):
+    if not _ensure_linkedin_session(page, worker, search_url, db=db):
         return []
     human_scroll(page, steps=3)
     cards = page.locator("li.reusable-search__result-container, div[data-chameleon-result-urn]")
@@ -280,24 +292,28 @@ def send_single_linkedin_outreach(
         return {"ok": False, "error": f"Daily LinkedIn limit reached ({usage['linkedin']['limit']}/day)."}
 
     worker.set_progress(0, 1, f"Visiting {contact['person_name']} on LinkedIn...")
-    if not _ensure_linkedin_session(page, worker, contact["profile_url"]):
-        return {"ok": False, "stopped": True}
+    if not _ensure_linkedin_session(page, worker, contact["profile_url"], db=db):
+        return {"ok": False, "login_required": True, "stopped": bool(worker.should_stop())}
 
     human_scroll(page, steps=2)
 
     # 1. Direct Message (always preferred for Connections & open-message Followers)
     try:
-        msg_btn = page.locator("main button:has-text('Message')").first
+        msg_btn = page.locator("main button:has-text('Message'), main a:has-text('Message')").first
         if msg_btn.is_visible(timeout=2200):
             btn_html = msg_btn.inner_html(timeout=1000).lower()
             if "lock" not in btn_html:
                 human_click(page, msg_btn)
                 human_delay(1.2, 2.2)
-                textbox = page.locator("div.msg-form__contenteditable[role='textbox']").first
+                textbox = page.locator(
+                    "div.msg-form__contenteditable[role='textbox'], div[role='textbox'][aria-label*='Write a message']"
+                ).first
                 if textbox.is_visible(timeout=2500):
                     human_type(textbox, contact["message_text"], clear_first=False)
                     human_delay(1.0, 2.0)
-                    send_btn = page.locator("button.msg-form__send-button:not([disabled])").first
+                    send_btn = page.locator(
+                        "button.msg-form__send-button:not([disabled]), form button:has-text('Send'):not([disabled])"
+                    ).first
                     if send_btn.is_visible(timeout=1500):
                         human_click(page, send_btn)
                         db.update_linkedin_contact(
@@ -390,6 +406,9 @@ def run_linkedin_daily_batch(
         res = send_single_linkedin_outreach(page, worker, db, int(contact["id"]))
         if res.get("ok"):
             sent_count += 1
+        elif res.get("login_required"):
+            # Stop immediately on LinkedIn logout/checkpoint to protect account
+            break
         if idx < len(batch) - 1 and not worker.should_stop():
             human_delay(*LINKEDIN_DELAY_RANGE)
 
@@ -421,7 +440,7 @@ def search_linkedin_hiring_posts(
     profile = db.get_profile()
     search_url = build_linkedin_hiring_posts_url(profile, custom_query)
     worker.set_progress(0, max_posts, "Scanning LinkedIn hiring posts for HR emails & phones...")
-    if not _ensure_linkedin_session(page, worker, search_url):
+    if not _ensure_linkedin_session(page, worker, search_url, db=db):
         return {"stopped": True, "found_emails": 0}
 
     human_scroll(page, steps=4)

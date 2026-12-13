@@ -134,12 +134,17 @@ class DailyCloudScheduler:
             if idx < len(candidates) - 1:
                 time.sleep(compute_human_email_delay())
 
-        for lg in self.db.list_logs(limit=25):
+        for lg in self.db.list_logs(limit=30):
+            ch = str(lg.get("channel") or "")
             act = str(lg.get("action") or "")
-            if act.startswith(("Missing fields on", "Chatbot question noted")) and str(lg.get("details") or ""):
+            if (ch == "session_alert" or act.startswith(("Missing fields on", "Chatbot question noted"))) and str(lg.get("details") or ""):
                 note = f"{act}: {lg['details']}"
                 if note not in errors:
                     errors.append(note)
+        for mq in self.db.list_missing_questions(unresolved_only=True, limit=6):
+            note = f"Unanswered Form Question ({mq['company'] or mq['source']}): {mq['question_text']}"
+            if note not in errors:
+                errors.append(note)
 
         send_daily_summary_email(
             profile, sent_count, sent_details, high_matches, feed_counts, errors, portal_report, harvest_report

@@ -17,8 +17,14 @@ from .human_browser import (
     human_click,
     human_delay,
     human_scroll,
+    is_login_wall,
 )
-from .naukri_engine import _autofill_external_company_form, search_naukri_jobs
+from .naukri_engine import (
+    _autofill_external_company_form,
+    _collect_unfilled_form_questions,
+    _try_answer_naukri_chatbot,
+    search_naukri_jobs,
+)
 from .personalizer import (
     compose_human_email,
     compute_job_match,
@@ -69,10 +75,10 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         label="Shine.com",
         base_url="https://www.shine.com",
         login_url="https://www.shine.com/myshine/login/",
-        card_selector="div.jobCard_jobCard__jjUmu, div.jobCardNova_bigCard__W2xn3, li.jobCard",
-        title_selector="h2 a, a.job_title_anchor, strong.jobCard_pReplaceH2__xWmHg a",
-        company_selector="div.jobCard_jobCard_cName__mYnow span, .jobCardNova_bigCardTopTitleName__M_W_m",
-        location_selector="div.jobCard_locationIcon__zrWt2, .jobCardNova_bigCardLocation__o_F_a",
+        card_selector="article[class*='result-card'], div.jobCard_jobCard__jjUmu, div.jobCardNova_bigCard__W2xn3, li.jobCard",
+        title_selector="h2 a, a[class*='result-card_hit'], a.job_title_anchor",
+        company_selector="[class*='result-card_company'], div.jobCard_jobCard_cName__mYnow span, .jobCardNova_bigCardTopTitleName__M_W_m",
+        location_selector="[class*='result-card_meta-item']:last-child, [class*='result-card_meta'], div.jobCard_locationIcon__zrWt2",
         apply_selector="button:has-text('Apply'), a:has-text('Apply')",
     ),
     "workindia": PlatformSpec(
@@ -113,11 +119,11 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         label="Cutshort",
         base_url="https://cutshort.io",
         login_url="https://cutshort.io/",
-        card_selector="div[data-testid='job-card'], div.job-card, article",
-        title_selector="a[href*='/job/'], h2 a, h3 a",
+        card_selector="div:has(> div > div > div > h2 a[href*='/job/']), div:has(> div > div > h2 a[href*='/job/']), div[data-testid='job-card'], div.job-card, article",
+        title_selector="h2 a[href*='/job/'], a[href*='/job/'], h2 a, h3 a",
         company_selector="a[href*='/company/'], span[class*='company']",
         location_selector="span[class*='location']",
-        apply_selector="button:has-text('Apply'), button:has-text('Express Interest')",
+        apply_selector="button:has-text('Apply now'), button:has-text('Apply'), button:has-text('Express Interest')",
     ),
     "foundit": PlatformSpec(
         key="foundit",
@@ -250,9 +256,24 @@ def _clean_search_terms(profile: dict[str, Any]) -> tuple[str, str]:
     return query, slug
 
 
+def _canonical_platform_slug(profile: dict[str, Any], default_slug: str, platform_key: str) -> str:
+    """Return platform-friendly URL slug (e.g., Cutshort 'dotnet', Shine 'dotnet-developer')."""
+    blob = f"{profile.get('target_role', '')} {profile.get('tech_stack', '')}".lower()
+    is_dotnet = any(k in blob for k in (".net", "asp.net", "dotnet", "c#"))
+    if is_dotnet:
+        if platform_key == "cutshort":
+            return "dotnet"
+        if platform_key == "shine":
+            return "dotnet-developer"
+        if platform_key == "hirist":
+            return "dot-net"
+    return default_slug
+
+
 def build_platform_search_url(platform_key: str, profile: dict[str, Any]) -> str:
     """Build a search URL tailored to the user's role, skills, and locations."""
-    primary_query, slug = _clean_search_terms(profile)
+    primary_query, default_slug = _clean_search_terms(profile)
+    slug = _canonical_platform_slug(profile, default_slug, platform_key)
     loc = (parse_skills(profile.get("preferred_locations", "")) or ["India"])[0]
     exp = re.sub(r"[^\d]", "", str(profile.get("experience_years") or "")) or "3"
 
@@ -320,11 +341,29 @@ def search_platform_jobs(
 
     human_scroll(page, steps=3)
     cards = page.locator(spec.card_selector)
-    total = min(cards.count(), max_jobs)
+    raw_count = cards.count()
+    if raw_count == 0 and platform_key in ("cutshort", "shine"):
+        fallback_url = (
+            "https://cutshort.io/jobs/dotnet-jobs"
+            if platform_key == "cutshort"
+            else "https://www.shine.com/job-search/dotnet-developer-jobs"
+        )
+        if fallback_url != url:
+            try:
+                page.goto(fallback_url, wait_until="domcontentloaded", timeout=20000)
+                human_delay(1.8, 3.0)
+                human_scroll(page, steps=2)
+                cards = page.locator(spec.card_selector)
+                raw_count = cards.count()
+            except Exception:
+                pass
+
+    total = min(raw_count, max_jobs * 2)
     saved_ids: list[int] = []
+    seen_urls: set[str] = set()
 
     for idx in range(total):
-        if worker.should_stop():
+        if worker.should_stop() or len(saved_ids) >= max_jobs:
             break
         card = cards.nth(idx)
         try:
@@ -337,6 +376,11 @@ def search_platform_jobs(
             continue
         if not title:
             continue
+        norm_href = href.split("?")[0].rstrip("/")
+        if norm_href and norm_href in seen_urls:
+            continue
+        if norm_href:
+            seen_urls.add(norm_href)
 
         def _txt(sel: str) -> str:
             try:
@@ -500,13 +544,34 @@ def search_all_platforms(
     return {"summary": summary, "total_found": sum(summary.values())}
 
 
+def _is_portal_apply_confirmed(page: Page) -> bool:
+    """Check positive confirmation banners/states after clicking Apply on supported portals."""
+    try:
+        banner = page.locator(
+            "text=/successfully applied|application submitted|applied successfully|thanks for applying|interest expressed|you have applied/i"
+        ).first
+        if banner.is_visible(timeout=1800):
+            return True
+    except Exception:
+        pass
+    try:
+        applied_btn = page.locator("button:has-text('Applied')").first
+        if applied_btn.is_visible(timeout=800):
+            txt = (applied_btn.inner_text(timeout=600) or "").strip().lower()
+            if txt in ("applied", "already applied"):
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def apply_platform_job(
     page: Page,
     worker: BrowserWorker,
     db: Database,
     job_id: int,
 ) -> dict[str, Any]:
-    """Open a job from any portal and apply safely with human pauses."""
+    """Open a job from any portal and apply safely with confirmation checks & login/ban guards."""
     job = db.get_job(job_id)
     if not job:
         return {"ok": False, "error": "Job not found"}
@@ -517,20 +582,38 @@ def apply_platform_job(
         return apply_single_job(page, worker, db, job_id)
 
     spec = PLATFORM_SPECS.get(source)
+    portal_label = spec.label if spec else source
     usage = db.get_daily_usage()
     portal_stat = usage["portals"].get(source)
     if portal_stat and portal_stat["remaining"] <= 0:
         return {"ok": False, "error": f"Daily limit reached for {source} ({portal_stat['limit']}/day)."}
 
     profile = db.get_profile()
-    worker.set_progress(0, 1, f"Opening {job['title']} ({source})...")
-    page.goto(job["job_url"], wait_until="domcontentloaded", timeout=45000)
-    human_delay(2.5, 4.5)
+    worker.set_progress(0, 1, f"Opening {job['title']} ({portal_label})...")
+    try:
+        page.goto(job["job_url"], wait_until="domcontentloaded", timeout=35000)
+    except Exception as exc:
+        db.update_job_status(job_id, "needs_human", f"Page load issue on {portal_label}: {str(exc)[:100]}")
+        return {"ok": False, "error": str(exc)[:120]}
+    human_delay(2.0, 3.5)
 
     gate = detect_human_gate(page)
     if gate:
+        db.log_activity("session_alert", f"{portal_label} security check", "warn", gate)
         if not worker.wait_for_human(gate):
-            return {"ok": False, "stopped": True}
+            db.update_job_status(job_id, "needs_human", gate)
+            return {"ok": False, "gate": True, "stopped": bool(worker.should_stop())}
+
+    login_err = is_login_wall(page)
+    if login_err:
+        db.log_activity("session_alert", f"{portal_label} login required", "warn", login_err)
+        db.update_job_status(job_id, "needs_human", login_err)
+        if not worker.wait_for_human(f"{portal_label}: {login_err} Sign in in browser, then click Resume."):
+            return {"ok": False, "login_required": True, "stopped": bool(worker.should_stop())}
+
+    if _is_portal_apply_confirmed(page):
+        db.update_job_status(job_id, "applied", f"Already applied on {portal_label}")
+        return {"ok": True, "status": "applied", "note": "Already applied"}
 
     try:
         full_text = page.locator("main, body").first.inner_text(timeout=2500)
@@ -557,30 +640,73 @@ def apply_platform_job(
     human_scroll(page, steps=2)
     apply_sel = spec.apply_selector if spec else "button:has-text('Apply'), a:has-text('Apply')"
     btn = page.locator(apply_sel).first
+    try:
+        if not btn.is_visible(timeout=2500):
+            db.update_job_status(job_id, "needs_human", f"Apply button not found on {portal_label}")
+            return {"ok": False, "error": "Apply button not visible"}
+    except Exception:
+        db.update_job_status(job_id, "needs_human", f"Apply button not found on {portal_label}")
+        return {"ok": False, "error": "Apply button not found"}
+
     target_page = page
     try:
-        if btn.is_visible(timeout=2500):
-            try:
-                with page.context.expect_page(timeout=6000) as pop:
-                    human_click(page, btn)
-                target_page = pop.value
-                target_page.wait_for_load_state("domcontentloaded", timeout=30000)
-            except Exception:
-                human_click(page, btn)
-                human_delay(2.0, 3.5)
+        with page.context.expect_page(timeout=6000) as pop:
+            human_click(page, btn)
+        target_page = pop.value
+        target_page.wait_for_load_state("domcontentloaded", timeout=25000)
     except Exception:
-        pass
+        try:
+            human_click(page, btn)
+        except Exception:
+            pass
+    human_delay(2.0, 3.2)
 
-    filled = _autofill_external_company_form(target_page, profile)
-    proceed = worker.wait_for_human(
-        f"Opened {job['title']} on {spec.label if spec else source} (auto-filled {filled} fields). "
-        "Please complete login/OTP/Submit if prompted in the browser, then click Resume."
-    )
-    if proceed:
-        db.update_job_status(job_id, "applied", f"Applied on {source}")
+    # 1. Login / OTP gate triggered by Apply click
+    post_login = is_login_wall(target_page)
+    post_gate = detect_human_gate(target_page)
+    if post_login or post_gate:
+        reason = post_login or post_gate or "Verification required"
+        db.log_activity("session_alert", f"{portal_label} blocked apply", "warn", reason)
+        db.update_job_status(job_id, "needs_human", reason)
+        if not worker.wait_for_human(f"{portal_label} paused: {reason} Please complete it in browser, then click Resume."):
+            return {"ok": False, "login_required": bool(post_login), "gate": bool(post_gate), "stopped": bool(worker.should_stop())}
+
+    # 2. Check inline/modal confirmation (e.g., 1-click Apply when logged in)
+    if _is_portal_apply_confirmed(target_page):
+        db.update_job_status(job_id, "applied", f"Applied cleanly on {portal_label}")
         db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
         return {"ok": True, "status": "applied"}
-    return {"ok": False, "stopped": True}
+
+    # 3. Handle quick chatbot/form if modal or external ATS opened
+    _, unanswered_q = _try_answer_naukri_chatbot(target_page, profile, db=db, job=job)
+    if _is_portal_apply_confirmed(target_page):
+        db.update_job_status(job_id, "applied", f"Applied via {portal_label} after Q&A")
+        db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
+        return {"ok": True, "status": "applied"}
+
+    filled = _autofill_external_company_form(target_page, profile)
+    missing_qs = _collect_unfilled_form_questions(target_page)
+    for mq in missing_qs[:5]:
+        db.record_missing_question(source, job.get("company", ""), job.get("title", ""), target_page.url or job.get("job_url", ""), mq)
+    if unanswered_q:
+        db.record_missing_question(source, job.get("company", ""), job.get("title", ""), target_page.url or job.get("job_url", ""), unanswered_q)
+
+    note_parts = [f"Auto-filled {filled} fields"]
+    if missing_qs:
+        note_parts.append(f"Unfilled: {', '.join(missing_qs[:4])}")
+    if unanswered_q:
+        note_parts.append(f"Question: {unanswered_q[:100]}")
+    note = " | ".join(note_parts)
+    db.update_job_status(job_id, "needs_human", note)
+
+    proceed = worker.wait_for_human(
+        f"{portal_label}: {job['title']} ({note}). Complete/Submit in browser, then click Resume."
+    )
+    if proceed:
+        db.update_job_status(job_id, "applied", f"Applied on {portal_label}")
+        db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
+        return {"ok": True, "status": "applied"}
+    return {"ok": False, "stopped": bool(worker.should_stop()), "needs_human": True}
 
 
 def run_multiplatform_daily_batch(
@@ -589,7 +715,7 @@ def run_multiplatform_daily_batch(
     db: Database,
     platforms: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Apply to high-match jobs across all portals respecting each platform's daily limit."""
+    """Apply to high-match jobs across all portals with daily limits & anti-ban circuit breakers."""
     profile = db.get_profile()
     min_score = int(profile.get("min_naukri_match_score") or 60)
     usage = db.get_daily_usage()
@@ -604,10 +730,13 @@ def run_multiplatform_daily_batch(
 
     applied_count = 0
     per_source_count: dict[str, int] = {}
+    blocked_sources: set[str] = set()
     for job in candidates:
         if worker.should_stop():
             break
         src = job["source"]
+        if src in blocked_sources:
+            continue
         rem = usage["portals"].get(src, {}).get("remaining", 0) - per_source_count.get(src, 0)
         if rem <= 0:
             continue
@@ -616,5 +745,8 @@ def run_multiplatform_daily_batch(
             applied_count += 1
             per_source_count[src] = per_source_count.get(src, 0) + 1
             human_delay(*NAUKRI_DELAY_RANGE)
+        elif res.get("login_required") or res.get("gate"):
+            # Anti-ban circuit breaker: never keep retrying a logged-out or gated portal in the same batch
+            blocked_sources.add(src)
 
-    return {"applied": applied_count, "by_platform": per_source_count}
+    return {"applied": applied_count, "by_platform": per_source_count, "blocked_portals": sorted(blocked_sources)}
