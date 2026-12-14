@@ -793,6 +793,50 @@ class CopilotTests(unittest.TestCase):
         fake_page.url = "https://www.shine.com/pages/myshine/job-apply-flow?job-apply-flow=true"
         self.assertIsNotNone(is_login_wall(fake_page))
 
+    def test_sqlite_cookie_expiry_and_session_hydration(self) -> None:
+        import sqlite3
+        import time
+        from app.human_browser import BrowserWorker, DATA_DIR, get_saved_portal_logins
+
+        d_sql = Path(self.tmp.name) / "d_sql"
+        p_sql = Path(self.tmp.name) / "p_sql"
+        net_dir = p_sql / "Default" / "Network"
+        d_sql.mkdir(parents=True, exist_ok=True)
+        net_dir.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(net_dir / "Cookies")
+        conn.execute("CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, expires_utc INTEGER)")
+        now_filetime = int((time.time() + 11644473600.0) * 1_000_000)
+        # Expired LinkedIn cookie in Chrome SQLite DB + valid Naukri cookie
+        conn.execute("INSERT INTO cookies VALUES ('.linkedin.com', 'li_at', 'stale', ?)", (now_filetime - 3600 * 1_000_000,))
+        conn.execute("INSERT INTO cookies VALUES ('.naukri.com', 'nauk_at', 'fresh', ?)", (now_filetime + 3600 * 1_000_000,))
+        conn.commit()
+        conn.close()
+
+        statuses = {s["key"]: s for s in get_saved_portal_logins(data_dir=d_sql, profile_dir=p_sql)}
+        self.assertFalse(statuses["linkedin"]["logged_in"])
+        self.assertTrue(statuses["naukri"]["logged_in"])
+
+        # _hydrate_context_from_saved_session must skip expired cookies and inject live ones
+        state_file = d_sql / "cloud_session.json"
+        state_file.write_text(
+            json.dumps(
+                {
+                    "cookies": [
+                        {"domain": ".linkedin.com", "name": "li_at", "value": "old", "expires": time.time() - 60},
+                        {"domain": ".naukri.com", "name": "nauk_at", "value": "ok", "expires": time.time() + 3600},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        worker = BrowserWorker.__new__(BrowserWorker)
+        worker._context = MagicMock()
+        with patch("app.human_browser.DATA_DIR", d_sql):
+            worker._hydrate_context_from_saved_session()
+        worker._context.add_cookies.assert_called_once()
+        added = worker._context.add_cookies.call_args[0][0]
+        self.assertEqual([c["name"] for c in added], ["nauk_at"])
+
 
 if __name__ == "__main__":
     unittest.main()

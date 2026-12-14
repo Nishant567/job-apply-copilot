@@ -109,9 +109,15 @@ def _read_cookie_pairs(data_dir: Path = DATA_DIR, profile_dir: Path = BROWSER_PR
             tmp_copy = Path(tmp_path)
             shutil.copy2(cookie_db, tmp_copy)
             conn = sqlite3.connect(tmp_copy, timeout=2.0)
-            for host_key, name, val in conn.execute("SELECT host_key, name, value FROM cookies").fetchall():
+            for host_key, name, val, exp_utc in conn.execute(
+                "SELECT host_key, name, value, expires_utc FROM cookies"
+            ).fetchall():
                 dom = str(host_key or "").lower().lstrip(".")
                 val_low = str(val or "").strip().lower()
+                if isinstance(exp_utc, (int, float)) and exp_utc > 0:
+                    exp_epoch = (exp_utc / 1_000_000.0) - 11644473600.0
+                    if exp_epoch < now_epoch:
+                        continue
                 if dom and name and val_low not in _FALSE_FLAG_VALUES:
                     pairs.append((dom, str(name)))
             conn.close()
@@ -509,9 +515,41 @@ class BrowserWorker:
                 if channel is None:
                     raise
         assert self._context is not None
+        self._hydrate_context_from_saved_session()
         Stealth().apply_stealth_sync(self._context)
         self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
         return self._page
+
+    def _hydrate_context_from_saved_session(self) -> None:
+        """Restore non-expired cookies from cloud_session.json into persistent browser context."""
+        if self._context is None:
+            return
+        state_file = DATA_DIR / "cloud_session.json"
+        if not state_file.is_file():
+            return
+        try:
+            payload = json.loads(state_file.read_text(encoding="utf-8"))
+            now_epoch = time.time()
+            valid_cookies = [
+                c for c in (payload.get("cookies") or [])
+                if isinstance(c, dict)
+                and c.get("name")
+                and c.get("domain")
+                and not (isinstance(c.get("expires"), (int, float)) and c["expires"] > 0 and c["expires"] < now_epoch)
+            ]
+            if valid_cookies:
+                self._context.add_cookies(valid_cookies)
+        except Exception:
+            pass
+
+    def _persist_session_snapshot(self) -> None:
+        """Save current browser context cookies to cloud_session.json safely."""
+        if self._context is None:
+            return
+        try:
+            self._context.storage_state(path=str(DATA_DIR / "cloud_session.json"))
+        except Exception:
+            pass
 
     def _close_browser(self) -> None:
         try:
@@ -534,6 +572,7 @@ class BrowserWorker:
             try:
                 page = self._ensure_browser()
                 result = fn(page, self)
+                self._persist_session_snapshot()
                 self._set_status(
                     state="idle",
                     current_task="",

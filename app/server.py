@@ -260,6 +260,13 @@ def create_handler(state: AppState):
                     chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == "batch1"]
                 elif platform in ("batch2", "batch3", "batch4"):
                     chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == platform]
+                elif platform in ("missing", "unlogged"):
+                    unlogged_keys = {s["key"] for s in get_saved_portal_logins() if not s.get("logged_in")}
+                    chosen = [t for t in LOGIN_PORTAL_TARGETS if t["key"] in unlogged_keys][:5] or [
+                        t for t in LOGIN_PORTAL_TARGETS if t["group"] == "batch1"
+                    ]
+                elif platform == "all":
+                    chosen = list(LOGIN_PORTAL_TARGETS)
                 else:
                     chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] in ("batch1", "batch2")]
 

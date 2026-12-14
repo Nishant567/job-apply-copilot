@@ -658,6 +658,16 @@ function setupActions() {
     }
   });
 
+  document.getElementById("btn-login-missing")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/browser/login", { platform: "missing" });
+      showToast("Opening up to 5 missing portals in Chrome / noVNC for 1-time login...");
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
   document.getElementById("btn-login-all-portals")?.addEventListener("click", async () => {
     try {
       await apiPost("/api/browser/login", { platform: "batch1" });
