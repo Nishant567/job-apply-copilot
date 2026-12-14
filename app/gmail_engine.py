@@ -169,6 +169,15 @@ def dispatch_single_email(
             "error": f"Daily Gmail limit reached ({usage['gmail']['limit']}/day).",
         }
 
+    is_followup = str(item.get("subject") or "").lower().startswith("re:")
+    if not is_followup and db.is_company_or_hr_on_cooldown(
+        company=item.get("company", ""),
+        recipient_email=item.get("recipient_email", ""),
+        days=30,
+    ):
+        db.update_email(email_id, {"status": "skipped", "error_msg": "30-day company/HR cooldown active"})
+        return {"ok": False, "skipped": True, "error": "30-day company/HR cooldown active"}
+
     profile = db.get_profile()
     mode = (profile.get("gmail_mode") or "auto").lower()
     sender_email = (profile.get("email") or "").strip()

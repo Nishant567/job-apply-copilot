@@ -108,11 +108,23 @@
           <span>•</span>
           <span id="autopilot-readiness-text">Verified Portals: 0 / 21</span>
         </div>
+        <div id="funnel-metrics-strip" class="funnel-strip" aria-label="Pipeline Funnel Metrics"></div>
       </div>
       <div class="btn-row">
         <button type="button" id="btn-run-autopilot" class="btn btn-autopilot">⚡ Run Today's Full Autopilot</button>
         <button type="button" id="btn-quick-verify" class="btn btn-secondary">Check Real Logins</button>
         <button type="button" id="btn-quick-login-missing" class="btn btn-secondary">Open Missing in noVNC</button>
+      </div>
+    </section>
+
+    <section id="session-alert-banner" class="alert-banner" hidden aria-live="polite">
+      <div class="alert-content">
+        <strong>Portal Login Attention Needed</strong>
+        <p id="session-alert-text"></p>
+      </div>
+      <div class="alert-actions">
+        <button type="button" id="btn-fix-blocked-novnc" class="btn btn-primary">Open Missing in noVNC</button>
+        <button type="button" id="btn-reverify-alerts" class="btn btn-secondary">Re-Verify Logins</button>
       </div>
     </section>
 
@@ -272,8 +284,13 @@
               <button type="button" class="filter-chip" data-job-filter="high" aria-pressed="false">High Match</button>
               <button type="button" class="filter-chip" data-job-filter="needs_human" aria-pressed="false">Needs Answer</button>
               <button type="button" class="filter-chip" data-job-filter="applied" aria-pressed="false">Applied</button>
+              <button type="button" class="filter-chip" data-job-filter="expired" aria-pressed="false">Expired</button>
             </div>
-            <button type="button" id="btn-toggle-all-quotas" class="btn btn-small btn-secondary">All 19 Portal Quotas</button>
+            <div class="btn-row">
+              <input type="search" id="job-search-input" class="search-input-compact" placeholder="Search role, company, skill...">
+              <button type="button" id="btn-archive-stale" class="btn btn-small btn-secondary">Clean Stale Jobs</button>
+              <button type="button" id="btn-toggle-all-quotas" class="btn btn-small btn-secondary">All 19 Portal Quotas</button>
+            </div>
           </div>
 
           <div id="portal-usage-pills" class="portal-pills-row"></div>
@@ -292,6 +309,13 @@
               </thead>
               <tbody id="tbody-jobs"></tbody>
             </table>
+          </div>
+          <div id="jobs-pagination" class="pagination-bar">
+            <span class="hint" id="jobs-page-info">Showing 0 jobs</span>
+            <div class="btn-row">
+              <button type="button" id="btn-jobs-prev" class="btn btn-small btn-secondary">Prev</button>
+              <button type="button" id="btn-jobs-next" class="btn btn-small btn-secondary">Next</button>
+            </div>
           </div>
         </div>
       </section>
@@ -513,7 +537,21 @@
 
             <fieldset class="mt-gap">
               <legend>1-Time Saved Logins Hub — Top 21 Tools &amp; Portals (<span id="login-hub-summary">0 / 21 Verified</span>)</legend>
-              <p class="hint">Log in 5 portals at a time or verify live account logins (not just cookies). Only genuinely logged-in portals run auto-apply at 10 AM.</p>
+              <div class="wizard-card" aria-label="Guided 1-Time Login Setup">
+                <div class="wizard-step">
+                  <strong>Step 1: Open Guided Tabs in noVNC</strong>
+                  <span class="hint">Click "Log In Next 5 Missing" (or "Cloud Browser Screen" above). Sign in to Google first, then portals in 1 click.</span>
+                </div>
+                <div class="wizard-step">
+                  <strong>Step 2: Auto-Verify Real Logins</strong>
+                  <span class="hint">Click "I Completed It — Resume" after signing in. We check actual dashboards (not dummy cookies) automatically.</span>
+                </div>
+                <div class="wizard-step">
+                  <strong>Step 3: 24/7 Cloud Secret Sync</strong>
+                  <span class="hint">Click "Export Cloud Session" below and paste CLOUD_SESSION_B64 in GitHub Secrets for 10 AM IST backup even if Codespace sleeps.</span>
+                </div>
+              </div>
+              <p class="hint">Auto-Apply portals submit applications directly inside your account; Discovery Only / CAPTCHA portals scan leads safely without wasting quota.</p>
               <div class="btn-row">
                 <button type="button" id="btn-verify-logins" class="btn btn-primary">Verify Real Logins (Live Check)</button>
                 <button type="button" id="btn-login-missing" class="btn btn-secondary">Log In Next 5 Missing</button>

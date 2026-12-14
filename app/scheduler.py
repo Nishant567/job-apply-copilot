@@ -67,6 +67,7 @@ class DailyCloudScheduler:
         from app.platforms_engine import run_multiplatform_daily_batch, search_all_platforms
 
         today_ist = datetime.now(IST).strftime("%Y-%m-%d")
+        self.db.archive_stale_jobs(days=21)
         profile = self.db.get_profile()
         high_matches, feed_counts = fetch_public_matching_jobs(self.db, profile)
         try:
@@ -156,6 +157,34 @@ class DailyCloudScheduler:
         remaining = usage["gmail"]["remaining"]
         approved_now = [e for e in self.db.list_emails(limit=80) if e["status"] == "approved"]
         if len(approved_now) < remaining:
+            # Auto-promote public-feed HR emails discovered during run or existing pending_review leads
+            for item in high_matches:
+                if len(approved_now) >= remaining:
+                    break
+                hm_email = (item.get("hr_email") or "").strip()
+                if hm_email and not self.db.is_company_or_hr_on_cooldown(company=item.get("company", ""), recipient_email=hm_email, days=30):
+                    from app.personalizer import compose_human_email
+                    subj, body = compose_human_email(
+                        profile,
+                        recipient_name="",
+                        company=item.get("company", ""),
+                        role_title=item.get("title", ""),
+                        matched_skills=[],
+                    )
+                    eid = self.db.add_email_item(
+                        {
+                            "recipient_email": hm_email,
+                            "company": item.get("company", ""),
+                            "role_title": item.get("title", ""),
+                            "subject": subj,
+                            "body": body,
+                            "attachment_path": profile.get("resume_path", ""),
+                            "status": "approved",
+                        }
+                    )
+                    if eid:
+                        approved_now.append({"id": eid, "status": "approved"})
+
             jobs_by_id = {int(j["id"]): j for j in self.db.list_jobs(limit=250)}
             for e in self.db.list_emails(limit=100):
                 if len(approved_now) >= remaining:

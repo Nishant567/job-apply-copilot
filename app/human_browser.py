@@ -36,30 +36,30 @@ HUMAN_GATE_MARKERS = (
 
 LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
     # Batch 1 (5 Core India + Social)
-    {"key": "naukri", "label": "Naukri.com", "login_url": "https://www.naukri.com/nlogin/login", "verify_url": "https://www.naukri.com/mnjuser/homepage", "domains": ("naukri.com",), "auth_names": ("nauk_at", "NKWAP", "nauk_sid"), "group": "batch1"},
-    {"key": "linkedin", "label": "LinkedIn", "login_url": "https://www.linkedin.com/login", "verify_url": "https://www.linkedin.com/feed/", "domains": ("linkedin.com",), "auth_names": ("li_at",), "group": "batch1"},
-    {"key": "hirist", "label": "Hirist.tech", "login_url": "https://www.hirist.tech/", "verify_url": "https://www.hirist.tech/my-jobs", "domains": ("hirist.tech", "hirist.com"), "auth_names": (), "group": "batch1"},
-    {"key": "instahyre", "label": "Instahyre", "login_url": "https://www.instahyre.com/login/", "verify_url": "https://www.instahyre.com/candidate/opportunities/", "domains": ("instahyre.com",), "auth_names": ("sessionid",), "group": "batch1"},
-    {"key": "cutshort", "label": "Cutshort", "login_url": "https://cutshort.io/", "verify_url": "https://cutshort.io/profile", "domains": ("cutshort.io",), "auth_names": ("cutshort_authentication",), "group": "batch1"},
+    {"key": "naukri", "label": "Naukri.com", "mode": "direct_apply", "login_url": "https://www.naukri.com/nlogin/login", "verify_url": "https://www.naukri.com/mnjuser/homepage", "domains": ("naukri.com",), "auth_names": ("nauk_at", "NKWAP", "nauk_sid"), "group": "batch1"},
+    {"key": "linkedin", "label": "LinkedIn", "mode": "direct_apply", "login_url": "https://www.linkedin.com/login", "verify_url": "https://www.linkedin.com/feed/", "domains": ("linkedin.com",), "auth_names": ("li_at",), "group": "batch1"},
+    {"key": "hirist", "label": "Hirist.tech", "mode": "direct_apply", "login_url": "https://www.hirist.tech/", "verify_url": "https://www.hirist.tech/my-jobs", "domains": ("hirist.tech", "hirist.com"), "auth_names": (), "group": "batch1"},
+    {"key": "instahyre", "label": "Instahyre", "mode": "direct_apply", "login_url": "https://www.instahyre.com/login/", "verify_url": "https://www.instahyre.com/candidate/opportunities/", "domains": ("instahyre.com",), "auth_names": ("sessionid",), "group": "batch1"},
+    {"key": "cutshort", "label": "Cutshort", "mode": "direct_apply", "login_url": "https://cutshort.io/", "verify_url": "https://cutshort.io/profile", "domains": ("cutshort.io",), "auth_names": ("cutshort_authentication",), "group": "batch1"},
     # Batch 2 (5 Top Indian Boards + NextHire)
-    {"key": "nexthire", "label": "NextHire", "login_url": "https://www.nexthire.in/", "verify_url": "https://www.nexthire.in/", "domains": ("nexthire.in", "nexthire.co", "mynexthire.com"), "auth_names": (), "group": "batch2"},
-    {"key": "apna", "label": "Apna Jobs", "login_url": "https://apna.co/login", "verify_url": "https://apna.co/", "domains": ("apna.co",), "auth_names": (), "group": "batch2"},
-    {"key": "glassdoor", "label": "Glassdoor India", "login_url": "https://www.glassdoor.co.in/profile/login_input.htm", "verify_url": "https://www.glassdoor.co.in/member/home/index.htm", "domains": ("glassdoor.co.in", "glassdoor.com"), "auth_names": (), "group": "batch2"},
-    {"key": "workindia", "label": "WorkIndia", "login_url": "https://www.workindia.in/login/", "verify_url": "https://www.workindia.in/", "domains": ("workindia.in",), "auth_names": (), "group": "batch2"},
-    {"key": "shine", "label": "Shine.com", "login_url": "https://www.shine.com/myshine/login/", "verify_url": "https://www.shine.com/myshine/mydashboard/", "domains": ("shine.com",), "auth_names": (), "group": "batch2"},
+    {"key": "nexthire", "label": "NextHire", "mode": "discovery_only", "login_url": "https://www.nexthire.in/", "verify_url": "https://www.nexthire.in/", "domains": ("nexthire.in", "nexthire.co", "mynexthire.com"), "auth_names": (), "group": "batch2"},
+    {"key": "apna", "label": "Apna Jobs", "mode": "direct_apply", "login_url": "https://apna.co/login", "verify_url": "https://apna.co/", "domains": ("apna.co",), "auth_names": (), "group": "batch2"},
+    {"key": "glassdoor", "label": "Glassdoor India", "mode": "captcha_gated", "login_url": "https://www.glassdoor.co.in/profile/login_input.htm", "verify_url": "https://www.glassdoor.co.in/member/home/index.htm", "domains": ("glassdoor.co.in", "glassdoor.com"), "auth_names": (), "group": "batch2"},
+    {"key": "workindia", "label": "WorkIndia", "mode": "direct_apply", "login_url": "https://www.workindia.in/login/", "verify_url": "https://www.workindia.in/", "domains": ("workindia.in",), "auth_names": (), "group": "batch2"},
+    {"key": "shine", "label": "Shine.com", "mode": "direct_apply", "login_url": "https://www.shine.com/myshine/login/", "verify_url": "https://www.shine.com/myshine/mydashboard/", "domains": ("shine.com",), "auth_names": (), "group": "batch2"},
     # Batch 3 (5 Remote/Startup/IT Platforms)
-    {"key": "uplers", "label": "Uplers", "login_url": "https://platform.uplers.com/", "verify_url": "https://platform.uplers.com/", "domains": ("uplers.com",), "auth_names": (), "group": "batch3"},
-    {"key": "snaphunt", "label": "Snaphunt", "login_url": "https://www.snaphunt.com/jobseeker", "verify_url": "https://snaphunt.com/", "domains": ("snaphunt.com",), "auth_names": (), "group": "batch3"},
-    {"key": "foundit", "label": "Foundit (Monster)", "login_url": "https://www.foundit.in/rio/login", "verify_url": "https://www.foundit.in/seeker/dashboard", "domains": ("foundit.in",), "auth_names": (), "group": "batch3"},
-    {"key": "timesjobs", "label": "TimesJobs", "login_url": "https://www.timesjobs.com/candidate/login.html", "verify_url": "https://www.timesjobs.com/candidate/MyHome.html", "domains": ("timesjobs.com",), "auth_names": (), "group": "batch3"},
-    {"key": "wellfound", "label": "Wellfound", "login_url": "https://wellfound.com/login", "verify_url": "https://wellfound.com/jobs", "domains": ("wellfound.com",), "auth_names": (), "group": "batch3"},
+    {"key": "uplers", "label": "Uplers", "mode": "direct_apply", "login_url": "https://platform.uplers.com/", "verify_url": "https://platform.uplers.com/", "domains": ("uplers.com",), "auth_names": (), "group": "batch3"},
+    {"key": "snaphunt", "label": "Snaphunt", "mode": "direct_apply", "login_url": "https://www.snaphunt.com/jobseeker", "verify_url": "https://snaphunt.com/", "domains": ("snaphunt.com",), "auth_names": (), "group": "batch3"},
+    {"key": "foundit", "label": "Foundit (Monster)", "mode": "direct_apply", "login_url": "https://www.foundit.in/rio/login", "verify_url": "https://www.foundit.in/seeker/dashboard", "domains": ("foundit.in",), "auth_names": (), "group": "batch3"},
+    {"key": "timesjobs", "label": "TimesJobs", "mode": "direct_apply", "login_url": "https://www.timesjobs.com/candidate/login.html", "verify_url": "https://www.timesjobs.com/candidate/MyHome.html", "domains": ("timesjobs.com",), "auth_names": (), "group": "batch3"},
+    {"key": "wellfound", "label": "Wellfound", "mode": "direct_apply", "login_url": "https://wellfound.com/login", "verify_url": "https://wellfound.com/jobs", "domains": ("wellfound.com",), "auth_names": (), "group": "batch3"},
     # Batch 4 (6 Global, Gulf, Aggregator & Instagram)
-    {"key": "indeed", "label": "Indeed India", "login_url": "https://secure.indeed.com/auth", "verify_url": "https://in.indeed.com/", "domains": ("indeed.com",), "auth_names": (), "group": "batch4"},
-    {"key": "weekday", "label": "Weekday", "login_url": "https://jobs.weekday.works/", "verify_url": "https://jobs.weekday.works/", "domains": ("weekday.works",), "auth_names": (), "group": "batch4"},
-    {"key": "naukrigulf", "label": "NaukriGulf", "login_url": "https://www.naukrigulf.com/jobseeker/login", "verify_url": "https://www.naukrigulf.com/mnjuser/homepage", "domains": ("naukrigulf.com",), "auth_names": ("nauk_at", "NG_AT"), "group": "batch4"},
-    {"key": "gulftalent", "label": "GulfTalent", "login_url": "https://www.gulftalent.com/candidates/login", "verify_url": "https://www.gulftalent.com/candidates", "domains": ("gulftalent.com",), "auth_names": (), "group": "batch4"},
-    {"key": "instagram", "label": "Instagram Jobs", "login_url": "https://www.instagram.com/accounts/login/", "verify_url": "https://www.instagram.com/", "domains": ("instagram.com",), "auth_names": ("sessionid", "ds_user_id"), "group": "batch4"},
-    {"key": "jobrapido", "label": "JobRapido", "login_url": "https://in.jobrapido.com/login", "verify_url": "https://in.jobrapido.com/favouritejobs", "domains": ("jobrapido.com",), "auth_names": (), "group": "batch4"},
+    {"key": "indeed", "label": "Indeed India", "mode": "captcha_gated", "login_url": "https://secure.indeed.com/auth", "verify_url": "https://in.indeed.com/", "domains": ("indeed.com",), "auth_names": (), "group": "batch4"},
+    {"key": "weekday", "label": "Weekday", "mode": "direct_apply", "login_url": "https://jobs.weekday.works/", "verify_url": "https://jobs.weekday.works/", "domains": ("weekday.works",), "auth_names": (), "group": "batch4"},
+    {"key": "naukrigulf", "label": "NaukriGulf", "mode": "direct_apply", "login_url": "https://www.naukrigulf.com/jobseeker/login", "verify_url": "https://www.naukrigulf.com/mnjuser/homepage", "domains": ("naukrigulf.com",), "auth_names": ("nauk_at", "NG_AT"), "group": "batch4"},
+    {"key": "gulftalent", "label": "GulfTalent", "mode": "captcha_gated", "login_url": "https://www.gulftalent.com/candidates/login", "verify_url": "https://www.gulftalent.com/candidates", "domains": ("gulftalent.com",), "auth_names": (), "group": "batch4"},
+    {"key": "instagram", "label": "Instagram Jobs", "mode": "discovery_only", "login_url": "https://www.instagram.com/accounts/login/", "verify_url": "https://www.instagram.com/", "domains": ("instagram.com",), "auth_names": ("sessionid", "ds_user_id"), "group": "batch4"},
+    {"key": "jobrapido", "label": "JobRapido", "mode": "discovery_only", "login_url": "https://in.jobrapido.com/login", "verify_url": "https://in.jobrapido.com/favouritejobs", "domains": ("jobrapido.com",), "auth_names": (), "group": "batch4"},
 ]
 
 _ANALYTICS_COOKIE_PREFIXES = (
@@ -200,6 +200,7 @@ def get_saved_portal_logins(
             {
                 "key": target["key"],
                 "label": target["label"],
+                "mode": target.get("mode", "direct_apply"),
                 "login_url": target["login_url"],
                 "group": target["group"],
                 "logged_in": logged_in,
@@ -425,6 +426,35 @@ def detect_human_gate(page: Page) -> str | None:
     for marker in HUMAN_GATE_MARKERS:
         if marker in cleaned_snippet:
             return f"Human verification needed ({marker}). Please complete it in the browser window."
+    return None
+
+
+def is_job_expired_or_closed(page: Page) -> str | None:
+    """Detect closed, expired, or 404 job listings cleanly so dead jobs are auto-archived."""
+    url = (page.url or "").lower()
+    if any(tok in url for tok in ("/404", "job-expired", "expired-job", "not-found")):
+        return "Job URL indicates expired or removed listing."
+    try:
+        raw_text = page.locator("main, h1, body").first.inner_text(timeout=1800)
+        snippet = raw_text[:3000].lower() if isinstance(raw_text, str) else ""
+    except Exception:
+        snippet = ""
+    closed_markers = (
+        "no longer accepting applications",
+        "no longer accepting responses",
+        "this job has expired",
+        "job has expired",
+        "job you are looking for has expired",
+        "this position has been filled",
+        "position has been filled",
+        "this job is closed",
+        "job is no longer available",
+        "opening has been closed",
+        "this job posting is no longer active",
+    )
+    for marker in closed_markers:
+        if marker in snippet:
+            return f"Listing closed/expired ({marker})."
     return None
 
 

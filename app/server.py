@@ -177,9 +177,9 @@ def create_handler(state: AppState):
                         "email_batch": dict(state.email_batch_status),
                         "gmail_cli_available": check_gmail_cli_available(),
                         "login_statuses": get_saved_portal_logins(db=state.db),
-                        "jobs": state.db.list_jobs(limit=120),
-                        "emails": state.db.list_emails(limit=120),
-                        "linkedin_contacts": state.db.list_linkedin_contacts(limit=120),
+                        "jobs": state.db.list_jobs(limit=250),
+                        "emails": state.db.list_emails(limit=150),
+                        "linkedin_contacts": state.db.list_linkedin_contacts(limit=150),
                         "missing_questions": state.db.list_missing_questions(unresolved_only=True, limit=40),
                         "session_alerts": [
                             lg for lg in state.db.list_logs(limit=40)
@@ -197,6 +197,10 @@ def create_handler(state: AppState):
                         "scheduler": state.scheduler.get_status(),
                         "email_batch": dict(state.email_batch_status),
                         "login_statuses": get_saved_portal_logins(db=state.db),
+                        "session_alerts": [
+                            lg for lg in state.db.list_logs(limit=40)
+                            if lg.get("channel") == "session_alert"
+                        ][:6],
                         "missing_questions": state.db.list_missing_questions(unresolved_only=True, limit=40),
                         "missing_questions_count": len(state.db.list_missing_questions(unresolved_only=True, limit=40)),
                     }
@@ -216,6 +220,10 @@ def create_handler(state: AppState):
                 data = self._read_json()
             except Exception as exc:
                 return self._send_json({"error": f"Invalid JSON: {exc}"}, HTTPStatus.BAD_REQUEST)
+
+            if path == "/api/jobs/archive-stale":
+                archived = state.db.archive_stale_jobs(days=int(data.get("days", 21)))
+                return self._send_json({"ok": True, "archived": archived})
 
             if path == "/api/autopilot/run":
                 if state.worker.get_status().get("state") in ("running", "waiting_human"):

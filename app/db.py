@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
@@ -144,6 +145,27 @@ CREATE TABLE IF NOT EXISTS portal_verifications (
     checked_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 """
+
+
+_GENERIC_COMPANY_NAMES = {
+    "",
+    "company",
+    "hiring team",
+    "hiring team (via linkedin)",
+    "linkedin post",
+    "linkedin hiring post",
+    "your team",
+    "confidential",
+    "undisclosed",
+}
+
+
+def normalize_company_name(company: str) -> str:
+    """Normalize a company name for 30-day duplicate/cooldown comparisons."""
+    raw = (company or "").lower().strip()
+    raw = re.sub(r"\([^)]*\)", " ", raw)
+    raw = re.sub(r"\b(?:pvt|private|ltd|limited|llc|llp|inc|corp|technologies|solutions|services|india)\b\.?", " ", raw)
+    return re.sub(r"[^a-z0-9]+", " ", raw).strip()
 
 
 def now_local_str() -> str:
@@ -355,7 +377,103 @@ class Database:
                 "emails_sent": total_emails_sent,
                 "linkedin_sent": total_linkedin_sent,
             },
+            "funnel": self.get_funnel_metrics(),
         }
+
+    def get_funnel_metrics(self, conn: sqlite3.Connection | None = None) -> dict[str, int]:
+        """Return end-to-end daily & total pipeline funnel metrics cleanly."""
+        def _query(c: sqlite3.Connection) -> dict[str, int]:
+            return {
+                "jobs_discovered": int(c.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]),
+                "jobs_ready": int(c.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('discovered', 'queued')").fetchone()[0]),
+                "jobs_needs_human": int(c.execute("SELECT COUNT(*) FROM jobs WHERE status = 'needs_human'").fetchone()[0]),
+                "jobs_expired": int(c.execute("SELECT COUNT(*) FROM jobs WHERE status = 'expired'").fetchone()[0]),
+                "jobs_applied_today": int(c.execute("SELECT COUNT(*) FROM jobs WHERE status = 'applied' AND date(applied_at) = date('now', 'localtime')").fetchone()[0]),
+                "jobs_applied_total": int(c.execute("SELECT COUNT(*) FROM jobs WHERE status = 'applied'").fetchone()[0]),
+                "emails_queued": int(c.execute("SELECT COUNT(*) FROM email_queue WHERE status IN ('approved', 'pending_review')").fetchone()[0]),
+                "emails_sent_today": int(c.execute("SELECT COUNT(*) FROM email_queue WHERE status = 'sent' AND date(sent_at) = date('now', 'localtime')").fetchone()[0]),
+                "linkedin_queued": int(c.execute("SELECT COUNT(*) FROM linkedin_contacts WHERE status IN ('approved', 'discovered')").fetchone()[0]),
+                "linkedin_sent_today": int(c.execute("SELECT COUNT(*) FROM linkedin_contacts WHERE status = 'sent' AND date(sent_at) = date('now', 'localtime')").fetchone()[0]),
+            }
+
+        if conn is not None:
+            return _query(conn)
+        with self.connect() as owned:
+            return _query(owned)
+
+    def archive_stale_jobs(self, days: int = 21) -> int:
+        """Archive unapplied discovered jobs older than N days as 'expired' so queues stay fresh."""
+        modifier = f"-{max(7, int(days))} days"
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE jobs
+                SET status = 'expired',
+                    notes = CASE WHEN trim(notes) = '' THEN 'Archived stale listing (>21 days)' ELSE notes END
+                WHERE status IN ('discovered', 'queued')
+                  AND datetime(created_at) < datetime('now', 'localtime', ?)
+                """,
+                (modifier,),
+            )
+            return int(cur.rowcount or 0)
+
+    def is_company_or_hr_on_cooldown(
+        self,
+        company: str = "",
+        recipient_email: str = "",
+        days: int = 30,
+    ) -> bool:
+        """Return True if this HR email or normalized company was already contacted/applied within N days."""
+        modifier = f"-{max(1, int(days))} days"
+        email_low = (recipient_email or "").strip().lower()
+        comp_raw = (company or "").strip().lower()
+        comp_norm = "" if comp_raw in _GENERIC_COMPANY_NAMES else normalize_company_name(company)
+        if not email_low and len(comp_norm) < 3:
+            return False
+
+        with self.connect() as conn:
+            if email_low:
+                hit_email = conn.execute(
+                    """
+                    SELECT 1 FROM email_queue
+                    WHERE lower(recipient_email) = ?
+                      AND status = 'sent'
+                      AND sent_at IS NOT NULL
+                      AND datetime(sent_at) >= datetime('now', 'localtime', ?)
+                    LIMIT 1
+                    """,
+                    (email_low, modifier),
+                ).fetchone()
+                if hit_email:
+                    return True
+
+            if len(comp_norm) >= 3:
+                recent_applied = conn.execute(
+                    """
+                    SELECT company FROM jobs
+                    WHERE status = 'applied'
+                      AND applied_at IS NOT NULL
+                      AND datetime(applied_at) >= datetime('now', 'localtime', ?)
+                    """,
+                    (modifier,),
+                ).fetchall()
+                for r in recent_applied:
+                    if normalize_company_name(str(r["company"] or "")) == comp_norm:
+                        return True
+
+                recent_emailed = conn.execute(
+                    """
+                    SELECT company FROM email_queue
+                    WHERE status = 'sent'
+                      AND sent_at IS NOT NULL
+                      AND datetime(sent_at) >= datetime('now', 'localtime', ?)
+                    """,
+                    (modifier,),
+                ).fetchall()
+                for r in recent_emailed:
+                    if normalize_company_name(str(r["company"] or "")) == comp_norm:
+                        return True
+        return False
 
     def upsert_job(self, job: dict[str, Any]) -> int:
         with self.connect() as conn:
@@ -464,6 +582,10 @@ class Database:
 
     def add_email_item(self, item: dict[str, Any], allow_duplicate: bool = False) -> int:
         recipient = (item.get("recipient_email") or "").strip().lower()
+        company = (item.get("company") or "").strip()
+        is_followup = str(item.get("subject") or "").lower().startswith("re:") or "followup" in str(item.get("send_method") or "").lower()
+        if not allow_duplicate and not is_followup and self.is_company_or_hr_on_cooldown(company=company, recipient_email=recipient, days=30):
+            return 0
         with self.connect() as conn:
             if not allow_duplicate:
                 existing = conn.execute(

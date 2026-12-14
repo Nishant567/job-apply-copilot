@@ -17,6 +17,7 @@ from .human_browser import (
     human_click,
     human_delay,
     human_scroll,
+    is_job_expired_or_closed,
     is_login_wall,
 )
 from .naukri_engine import (
@@ -45,6 +46,7 @@ class PlatformSpec:
     company_selector: str
     location_selector: str
     apply_selector: str
+    mode: str = "direct_apply"  # direct_apply | discovery_only | captcha_gated
 
 
 PLATFORM_SPECS: dict[str, PlatformSpec] = {
@@ -58,6 +60,7 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         company_selector=".company-name, span[class*='company'], p[class*='company']",
         location_selector=".location, span[class*='location']",
         apply_selector="button:has-text('Apply'), a:has-text('Apply')",
+        mode="discovery_only",
     ),
     "indeed": PlatformSpec(
         key="indeed",
@@ -69,6 +72,7 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         company_selector="[data-testid='company-name'], span.companyName",
         location_selector="[data-testid='text-location'], div.companyLocation",
         apply_selector="#indeedApplyButton, button:has-text('Apply now'), a:has-text('Apply on company site')",
+        mode="captcha_gated",
     ),
     "shine": PlatformSpec(
         key="shine",
@@ -179,6 +183,7 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         company_selector="span[class*='EmployerProfile_compactEmployerName']",
         location_selector="div[data-test='emp-location']",
         apply_selector="button:has-text('Easy Apply'), button:has-text('Apply'), a:has-text('Apply')",
+        mode="captcha_gated",
     ),
     "weekday": PlatformSpec(
         key="weekday",
@@ -212,6 +217,7 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         company_selector=".company-name, td.company",
         location_selector=".location, td.location",
         apply_selector="button:has-text('Apply'), a:has-text('Apply Now')",
+        mode="captcha_gated",
     ),
     "uplers": PlatformSpec(
         key="uplers",
@@ -245,6 +251,7 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         company_selector=".result-item__company-label, .result-item__company",
         location_selector=".result-item__location-label, .result-item__location",
         apply_selector="a.result-item__link, .result-item__cta button.jr-button--rounded, button:has-text('Apply'), a:has-text('Apply')",
+        mode="discovery_only",
     ),
 }
 
@@ -340,6 +347,12 @@ def search_platform_jobs(
         worker.set_progress(0, max_jobs, msg)
         return {"found": 0, "skipped": True, "error": msg}
     human_delay(2.0, 3.8)
+
+    expired = is_job_expired_or_closed(page)
+    if expired:
+        db.update_job_status(job_id, "expired", expired)
+        db.log_activity(source, f"Archived expired job: {job['title']}", "info", expired)
+        return {"ok": False, "expired": True}
 
     gate = detect_human_gate(page)
     if gate:
@@ -573,7 +586,7 @@ def _is_portal_apply_confirmed(page: Page) -> bool:
     """Check positive confirmation banners/states after clicking Apply on supported portals."""
     try:
         banner = page.locator(
-            "text=/successfully applied|application submitted|applied successfully|thanks for applying|interest expressed|you have applied/i"
+            "text=/successfully applied|application submitted|application sent|applied successfully|thanks for applying|thank you for applying|interest expressed|you have applied|your application has been submitted/i"
         ).first
         if banner.is_visible(timeout=1800):
             return True
@@ -583,7 +596,7 @@ def _is_portal_apply_confirmed(page: Page) -> bool:
         applied_btn = page.locator("button:has-text('Applied')").first
         if applied_btn.is_visible(timeout=800):
             txt = (applied_btn.inner_text(timeout=600) or "").strip().lower()
-            if txt in ("applied", "already applied"):
+            if txt in ("applied", "already applied", "application sent"):
                 return True
     except Exception:
         pass
@@ -621,6 +634,12 @@ def apply_platform_job(
         db.update_job_status(job_id, "needs_human", f"Page load issue on {portal_label}: {str(exc)[:100]}")
         return {"ok": False, "error": str(exc)[:120]}
     human_delay(2.0, 3.5)
+
+    expired = is_job_expired_or_closed(page)
+    if expired:
+        db.update_job_status(job_id, "expired", expired)
+        db.log_activity(source, f"Archived expired job: {job['title']}", "info", expired)
+        return {"ok": False, "expired": True}
 
     gate = detect_human_gate(page)
     if gate:
@@ -730,7 +749,7 @@ def apply_platform_job(
         db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
         return {"ok": True, "status": "applied"}
 
-    filled = _autofill_external_company_form(target_page, profile)
+    filled = _autofill_external_company_form(target_page, profile, db=db)
     missing_qs = _collect_unfilled_form_questions(target_page)
     for mq in missing_qs[:5]:
         db.record_missing_question(source, job.get("company", ""), job.get("title", ""), target_page.url or job.get("job_url", ""), mq)
@@ -765,7 +784,12 @@ def run_multiplatform_daily_batch(
     profile = db.get_profile()
     min_score = int(profile.get("min_naukri_match_score") or 60)
     usage = db.get_daily_usage()
-    allowed_sources = list(platforms or list(usage["portals"].keys()))
+    raw_allowed = list(platforms or list(usage["portals"].keys()))
+    mode_rank = {"direct_apply": 0, "captcha_gated": 1, "discovery_only": 2}
+    allowed_sources = sorted(
+        raw_allowed,
+        key=lambda s: mode_rank.get(PLATFORM_SPECS[s].mode, 1) if s in PLATFORM_SPECS else 1,
+    )
 
     def _gather_for(src: str, threshold: int, tried_ids: set[int]) -> list[dict[str, Any]]:
         return sorted(
@@ -776,7 +800,7 @@ def run_multiplatform_daily_batch(
                 and j["status"] in ("discovered", "queued")
                 and int(j.get("match_score") or 0) >= threshold
             ],
-            key=lambda j: -int(j.get("match_score") or 0),
+            key=lambda j: (0 if str(j.get("apply_type") or "").endswith(("_apply", "_direct")) else 1, -int(j.get("match_score") or 0)),
         )
 
     applied_count = 0
@@ -810,6 +834,9 @@ def run_multiplatform_daily_batch(
                     break
                 jid = int(job["id"])
                 tried_ids.add(jid)
+                if db.is_company_or_hr_on_cooldown(company=job.get("company", ""), days=30):
+                    db.update_job_status(jid, "skipped", "30-day company cooldown active")
+                    continue
                 res = apply_platform_job(page, worker, db, jid)
                 if res.get("ok"):
                     applied_count += 1

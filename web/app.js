@@ -10,10 +10,14 @@ const state = {
   emails: [],
   linkedin: [],
   missingQuestions: [],
+  sessionAlerts: [],
   logs: [],
   loginStatuses: [],
   gmailCliAvailable: false,
   jobFilter: "all",
+  jobSearch: "",
+  jobPage: 1,
+  jobsPageSize: 20,
   emailFilter: "all",
   showAllQuotas: false,
 };
@@ -173,6 +177,33 @@ function renderUsage() {
     qaBadge.textContent = `${mqCnt} Question${mqCnt === 1 ? "" : "s"} Waiting`;
     qaBadge.hidden = mqCnt === 0;
   }
+
+  const funnelEl = document.getElementById("funnel-metrics-strip");
+  if (funnelEl && u.funnel) {
+    const f = u.funnel;
+    funnelEl.innerHTML = [
+      `<span class="funnel-pill">Applied Today: <strong>${f.jobs_applied_today ?? 0}</strong></span>`,
+      `<span class="funnel-pill">Ready Queue: <strong>${f.jobs_ready ?? 0}</strong></span>`,
+      `<span class="funnel-pill">Emails Queued: <strong>${f.emails_queued ?? 0}</strong></span>`,
+      `<span class="funnel-pill">Needs Answer: <strong>${f.jobs_needs_human ?? 0}</strong></span>`,
+      `<span class="funnel-pill">Expired Archived: <strong>${f.jobs_expired ?? 0}</strong></span>`,
+    ].join("");
+  }
+
+  const alertBanner = document.getElementById("session-alert-banner");
+  const alertText = document.getElementById("session-alert-text");
+  if (alertBanner && alertText) {
+    const expiredAutoApply = (state.loginStatuses || []).filter(
+      (x) => x.mode === "direct_apply" && x.verified === false
+    );
+    const latestAlert = (state.sessionAlerts || [])[0];
+    if (latestAlert && expiredAutoApply.length) {
+      alertText.textContent = `${latestAlert.action}: ${expiredAutoApply.slice(0, 5).map((x) => x.label).join(", ")} need 1-time sign-in in noVNC.`;
+      alertBanner.hidden = false;
+    } else {
+      alertBanner.hidden = true;
+    }
+  }
 }
 
 function renderWorkerAndBatch() {
@@ -285,20 +316,44 @@ function renderJobs() {
   const tbody = document.getElementById("tbody-jobs");
   const minScore = Number(state.profile?.min_naukri_match_score ?? 60);
   const portalChoice = document.getElementById("portal-select")?.value || "all";
+  const q = (state.jobSearch || "").trim().toLowerCase();
   const filtered = (state.jobs || []).filter((j) => {
     if (portalChoice !== "all" && j.source !== portalChoice && !(portalChoice === "naukri" && j.source === "company")) {
       return false;
     }
+    if (q) {
+      const hay = `${j.title || ""} ${j.company || ""} ${j.location || ""} ${j.matched_skills || ""} ${j.skills_found || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     if (state.jobFilter === "high") return Number(j.match_score || 0) >= minScore;
     if (state.jobFilter === "needs_human") return j.status === "needs_human";
     if (state.jobFilter === "applied") return j.status === "applied";
-    return true;
+    if (state.jobFilter === "expired") return j.status === "expired";
+    return j.status !== "expired";
   });
-  if (!filtered.length) {
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / state.jobsPageSize));
+  if (state.jobPage > totalPages) state.jobPage = totalPages;
+  if (state.jobPage < 1) state.jobPage = 1;
+  const start = (state.jobPage - 1) * state.jobsPageSize;
+  const pageItems = filtered.slice(start, start + state.jobsPageSize);
+
+  const pageInfo = document.getElementById("jobs-page-info");
+  if (pageInfo) {
+    pageInfo.textContent = filtered.length
+      ? `Showing ${start + 1}–${start + pageItems.length} of ${filtered.length} jobs (Page ${state.jobPage}/${totalPages})`
+      : "Showing 0 jobs";
+  }
+  const prevBtn = document.getElementById("btn-jobs-prev");
+  const nextBtn = document.getElementById("btn-jobs-next");
+  if (prevBtn) prevBtn.disabled = state.jobPage <= 1;
+  if (nextBtn) nextBtn.disabled = state.jobPage >= totalPages;
+
+  if (!pageItems.length) {
     tbody.innerHTML = `<tr><td colspan="6" class="muted">No matching jobs in this view yet. Run Full Autopilot or Search Selected Portal.</td></tr>`;
     return;
   }
-  tbody.innerHTML = filtered
+  tbody.innerHTML = pageItems
     .map((j) => {
       const isHigh = Number(j.match_score || 0) >= minScore;
       const matchBadge = isHigh
@@ -318,7 +373,7 @@ function renderJobs() {
         <td>${statusBadge(j.status)}${j.notes ? `<div class="muted">${escapeHtml(j.notes)}</div>` : ""}</td>
         <td>
           <div class="cell-actions">
-            ${j.status !== "applied" ? `<button type="button" class="btn btn-small btn-primary" data-action="apply-job" data-id="${j.id}">Apply Now</button>` : ""}
+            ${j.status !== "applied" && j.status !== "expired" ? `<button type="button" class="btn btn-small btn-primary" data-action="apply-job" data-id="${j.id}">Apply Now</button>` : ""}
             <button type="button" class="btn btn-small btn-ghost" data-action="skip-job" data-id="${j.id}">Skip</button>
           </div>
         </td>
@@ -423,6 +478,7 @@ async function refreshAll() {
   state.emails = data.emails || [];
   state.linkedin = data.linkedin_contacts || [];
   state.missingQuestions = data.missing_questions || [];
+  state.sessionAlerts = data.session_alerts || [];
   state.logs = data.logs || [];
   state.loginStatuses = data.login_statuses || [];
   state.gmailCliAvailable = Boolean(data.gmail_cli_available);
@@ -467,12 +523,18 @@ function renderLoginHub() {
       } else if (item.logged_in) {
         badge = `<span class="badge badge-accent">Cookie Only</span>`;
       }
+      const modeMap = {
+        direct_apply: "Auto-Apply",
+        discovery_only: "Discovery Only",
+        captcha_gated: "CAPTCHA Check",
+      };
+      const modeLabel = modeMap[item.mode] || "Auto-Apply";
       const btnLabel = item.logged_in ? "Re-Login" : "Log In";
       const reasonAttr = item.verify_reason ? ` title="${escapeHtml(item.verify_reason)}"` : "";
       return `<div class="login-tile"${reasonAttr}>
         <div class="login-tile-meta">
           <span class="login-tile-title">${escapeHtml(item.label)}</span>
-          <div>${badge}</div>
+          <div class="btn-row">${badge}<span class="mode-badge">${escapeHtml(modeLabel)}</span></div>
         </div>
         <button type="button" class="btn btn-small ${item.logged_in ? "btn-secondary" : "btn-primary"}" data-login-portal="${escapeHtml(item.key)}">${btnLabel}</button>
       </div>`;
@@ -810,11 +872,63 @@ function setupActions() {
     renderUsage();
   });
 
-  document.getElementById("portal-select")?.addEventListener("change", renderJobs);
+  document.getElementById("portal-select")?.addEventListener("change", () => {
+    state.jobPage = 1;
+    renderJobs();
+  });
+
+  document.getElementById("job-search-input")?.addEventListener("input", (e) => {
+    state.jobSearch = e.target.value || "";
+    state.jobPage = 1;
+    renderJobs();
+  });
+
+  document.getElementById("btn-jobs-prev")?.addEventListener("click", () => {
+    if (state.jobPage > 1) {
+      state.jobPage -= 1;
+      renderJobs();
+    }
+  });
+
+  document.getElementById("btn-jobs-next")?.addEventListener("click", () => {
+    state.jobPage += 1;
+    renderJobs();
+  });
+
+  document.getElementById("btn-archive-stale")?.addEventListener("click", async () => {
+    try {
+      const res = await apiPost("/api/jobs/archive-stale", { days: 21 });
+      showToast(`Archived ${res.archived || 0} stale job(s).`);
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-fix-blocked-novnc")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/browser/login", { platform: "missing" });
+      showToast("Opened blocked portals in noVNC — sign in then click Resume.");
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-reverify-alerts")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/browser/verify-logins", {});
+      showToast("Re-verifying live logins across portals...");
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
   document.querySelectorAll("[data-job-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.jobFilter = btn.dataset.jobFilter;
+      state.jobPage = 1;
       document.querySelectorAll("[data-job-filter]").forEach((b) =>
         b.setAttribute("aria-pressed", b === btn ? "true" : "false")
       );

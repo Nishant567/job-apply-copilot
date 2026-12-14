@@ -998,6 +998,75 @@ dialog.modal h3 {
   cursor: pointer;
 }
 
+.funnel-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+  margin-block-start: 0.25rem;
+}
+
+.funnel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.2rem 0.6rem;
+  border-radius: 8px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.funnel-pill strong {
+  color: var(--text);
+}
+
+.wizard-card {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 0.65rem;
+  margin-block-end: 0.35rem;
+}
+
+.wizard-step {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.75rem 0.9rem;
+  display: grid;
+  gap: 0.28rem;
+}
+
+.wizard-step strong {
+  font-size: 0.86rem;
+  color: var(--accent);
+}
+
+.pagination-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding-block-start: 0.35rem;
+}
+
+.search-input-compact {
+  min-block-size: 36px !important;
+  padding: 0.32rem 0.75rem !important;
+  font-size: 0.88rem !important;
+  min-inline-size: min(240px, 100%);
+}
+
+.mode-badge {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
 .autopilot-meta h2 {
   margin: 0;
   font-size: 1.05rem;

@@ -61,6 +61,7 @@ class UiE2ETests(unittest.TestCase):
                     page.goto(base_url, wait_until="networkidle")
                     self.assertIn("Daily Job Apply Studio", page.title())
                     self.assertTrue(page.is_visible("#btn-run-autopilot"))
+                    self.assertTrue(page.is_visible("#funnel-metrics-strip"))
 
                     # Hidden elements must actually stay invisible when [hidden] is set
                     self.assertFalse(page.is_visible("#human-alert"), "human-alert should be hidden")
@@ -95,8 +96,10 @@ class UiE2ETests(unittest.TestCase):
                     # Switch to Profile & Resume tab and test Login Hub + validation + saving
                     page.click("#tab-profile")
                     self.assertTrue(page.is_visible("#login-hub-grid"))
+                    self.assertTrue(page.is_visible(".wizard-card"))
                     self.assertTrue(page.is_visible("#btn-verify-logins"))
                     self.assertEqual(page.locator("[data-login-portal]").count(), 21)
+                    self.assertEqual(page.locator(".mode-badge").count(), 21)
                     page.click("#form-profile button[type='submit']")
                     self.assertEqual(page.get_attribute("#pf-full-name", "aria-invalid"), "true")
 
@@ -133,7 +136,7 @@ class UiE2ETests(unittest.TestCase):
                     page.click("#form-edit-message button[type='submit']")
                     page.wait_for_selector("text=Custom Subject for Acme")
 
-                    # Naukri tab: paste manual job
+                    # Naukri tab: paste manual job, search, & pagination check
                     page.click("#tab-naukri")
                     page.click("#btn-add-manual-job")
                     page.fill("#inp-job-title", "Python React Engineer")
@@ -141,6 +144,10 @@ class UiE2ETests(unittest.TestCase):
                     page.fill("#inp-job-desc", "Looking for React and Python engineer.")
                     page.click("#form-manual-job button[type='submit']")
                     page.wait_for_selector("text=Python React Engineer")
+                    self.assertTrue(page.is_visible("#jobs-pagination"))
+                    page.fill("#job-search-input", "NovaSoft")
+                    self.assertTrue(page.is_visible("text=Python React Engineer"))
+                    page.fill("#job-search-input", "")
 
                     # LinkedIn tab: add person
                     page.click("#tab-linkedin")

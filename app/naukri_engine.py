@@ -18,6 +18,7 @@ from .human_browser import (
     human_delay,
     human_scroll,
     human_type,
+    is_job_expired_or_closed,
 )
 from .personalizer import (
     compose_human_email,
@@ -187,8 +188,36 @@ def search_naukri_jobs(
     return {"found": len(saved_ids), "job_ids": saved_ids}
 
 
-def _autofill_external_company_form(page: Page, profile: dict[str, Any]) -> int:
-    """Fill common ATS / company career form fields like a human. Returns count filled."""
+def _read_field_label(el: Any) -> str:
+    """Read accessible label, placeholder, enclosing label, or nearby form question text."""
+    try:
+        lbl = el.evaluate(
+            """e => {
+              const direct = e.getAttribute('aria-label') || e.getAttribute('placeholder') || '';
+              if (direct && direct.trim()) return direct.trim();
+              if (e.id) {
+                const lab = document.querySelector(`label[for="${CSS.escape(e.id)}"]`);
+                if (lab && lab.innerText.trim()) return lab.innerText.trim();
+              }
+              const wrap = e.closest('label, .field, .form-group, .application-question, [data-qa]');
+              if (wrap) {
+                const lblEl = wrap.querySelector('label, .label, .text, legend, span');
+                if (lblEl && lblEl.innerText.trim()) return lblEl.innerText.trim();
+              }
+              return e.getAttribute('name') || '';
+            }"""
+        )
+        return str(lbl or "").strip()[:120]
+    except Exception:
+        return ""
+
+
+def _autofill_single_form_step(
+    page: Page,
+    profile: dict[str, Any],
+    db: Database | None = None,
+) -> int:
+    """Fill visible inputs, textareas, selects, ARIA comboboxes, radios, and file uploads on current ATS view."""
     filled = 0
     city_val = (parse_skills(profile.get("preferred_locations", "")) or ["Noida"])[0]
     field_mappings = [
@@ -211,14 +240,116 @@ def _autofill_external_company_form(page: Page, profile: dict[str, Any]) -> int:
             continue
         try:
             loc = page.locator(selector).first
-            if loc.count() > 0 and loc.is_visible(timeout=500) and loc.is_enabled(timeout=400):
-                current_val = (loc.input_value(timeout=500) or "").strip()
+            if loc.count() > 0 and loc.is_visible(timeout=450) and loc.is_enabled(timeout=400):
+                current_val = (loc.input_value(timeout=450) or "").strip()
                 if not current_val:
                     human_type(loc, val, clear_first=False)
                     filled += 1
-                    human_delay(0.3, 0.7)
+                    human_delay(0.25, 0.55)
         except Exception:
             continue
+
+    # Label-aware fill for remaining empty text/textarea fields (Workday, Greenhouse, Lever, Ashby)
+    try:
+        dyn_inputs = page.locator(
+            "input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='file']):not([type='search']):not([type='checkbox']):not([type='radio']), textarea"
+        )
+        for idx in range(min(dyn_inputs.count(), 18)):
+            el = dyn_inputs.nth(idx)
+            try:
+                if not el.is_visible(timeout=300) or not el.is_enabled(timeout=300):
+                    continue
+                if el.evaluate("e => Boolean(e.closest('header, nav, [role=\"search\"]'))"):
+                    continue
+                if (el.input_value(timeout=300) or "").strip():
+                    continue
+                label = _read_field_label(el)
+                if not label:
+                    continue
+                ans = _resolve_chatbot_answer(label, profile, db=db)
+                if ans:
+                    human_type(el, ans, clear_first=False)
+                    filled += 1
+                    human_delay(0.2, 0.45)
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+    # Standard <select> dropdowns
+    try:
+        selects = page.locator("select")
+        for idx in range(min(selects.count(), 10)):
+            sel = selects.nth(idx)
+            try:
+                if not sel.is_visible(timeout=350) or not sel.is_enabled(timeout=300):
+                    continue
+                label = _read_field_label(sel)
+                ans = _resolve_chatbot_answer(label, profile, db=db)
+                if not ans and any(k in label.lower() for k in ("hear", "source", "referral")):
+                    ans = "LinkedIn"
+                if not ans:
+                    continue
+                opts = sel.locator("option")
+                for oi in range(min(opts.count(), 25)):
+                    opt_text = (opts.nth(oi).inner_text(timeout=250) or "").strip()
+                    opt_val = opts.nth(oi).get_attribute("value") or ""
+                    if not opt_val:
+                        continue
+                    if ans.lower() in opt_text.lower():
+                        sel.select_option(opt_val)
+                        filled += 1
+                        break
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+    # Custom ARIA comboboxes (React-Select / Lever / Workday dropdowns)
+    try:
+        combos = page.locator("[role='combobox'][aria-expanded='false'], button[aria-haspopup='listbox']")
+        for idx in range(min(combos.count(), 6)):
+            cb = combos.nth(idx)
+            try:
+                if not cb.is_visible(timeout=350):
+                    continue
+                label = _read_field_label(cb)
+                ans = _resolve_chatbot_answer(label, profile, db=db)
+                if not ans:
+                    continue
+                human_click(page, cb)
+                human_delay(0.4, 0.8)
+                opt = page.locator("[role='option']:visible, li[role='option']:visible").filter(
+                    has_text=re.compile(re.escape(ans), re.I)
+                ).first
+                if opt.count() > 0 and opt.is_visible(timeout=900):
+                    human_click(page, opt)
+                    filled += 1
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+    # Radio fieldsets & privacy consent checkboxes inside <form>
+    try:
+        groups = page.locator("fieldset:has(input[type='radio']), [role='radiogroup']")
+        for gi in range(min(groups.count(), 8)):
+            grp = groups.nth(gi)
+            try:
+                if not grp.is_visible(timeout=300):
+                    continue
+                q_txt = (grp.locator("legend, label, span").first.inner_text(timeout=300) or "").strip()
+                ans = _resolve_chatbot_answer(q_txt, profile, db=db)
+                if not ans:
+                    continue
+                cand = grp.locator("label").filter(has_text=re.compile(rf"\b{re.escape(ans)}\b", re.I)).first
+                if cand.count() > 0 and cand.is_visible(timeout=400):
+                    human_click(page, cand)
+                    filled += 1
+            except Exception:
+                continue
+    except Exception:
+        pass
 
     resume_path = (profile.get("resume_path") or "").strip()
     if resume_path and not Path(resume_path).is_file():
@@ -240,6 +371,37 @@ def _autofill_external_company_form(page: Page, profile: dict[str, Any]) -> int:
             pass
 
     return filled
+
+
+def _autofill_external_company_form(
+    page: Page,
+    profile: dict[str, Any],
+    db: Database | None = None,
+) -> int:
+    """Fill single- or multi-step ATS / company career forms safely (up to 3 Next steps, never blind Submit)."""
+    total_filled = _autofill_single_form_step(page, profile, db=db)
+    for _ in range(2):
+        missing_here = _collect_unfilled_form_questions(page)
+        if missing_here:
+            break
+        try:
+            next_btn = page.locator(
+                "form button:has-text('Next'):visible, form button:has-text('Continue'):visible"
+            ).first
+            if next_btn.count() == 0 or not next_btn.is_visible(timeout=500):
+                break
+            btn_txt = (next_btn.inner_text(timeout=400) or "").strip().lower()
+            if "submit" in btn_txt or "apply" in btn_txt:
+                break
+            human_click(page, next_btn)
+            human_delay(1.4, 2.2)
+            step_filled = _autofill_single_form_step(page, profile, db=db)
+            total_filled += step_filled
+            if step_filled == 0:
+                break
+        except Exception:
+            break
+    return total_filled
 
 
 def _is_naukri_apply_confirmed(page: Page) -> bool:
@@ -330,7 +492,13 @@ def apply_single_job(
 
     human_scroll(page, steps=2)
 
-    # Check if already applied
+    # Check if already applied or expired/closed
+    expired = is_job_expired_or_closed(page)
+    if expired:
+        db.update_job_status(job_id, "expired", expired)
+        db.log_activity("naukri", f"Archived expired job: {job['title']}", "info", expired)
+        return {"ok": False, "expired": True}
+
     if _is_naukri_apply_confirmed(page):
         db.update_job_status(job_id, "applied", "Already applied on Naukri")
         return {"ok": True, "status": "applied", "note": "Already applied"}
@@ -379,7 +547,7 @@ def apply_single_job(
 
     if is_external or "naukri.com" not in (target_page.url or "").lower():
         human_delay(1.8, 3.0)
-        filled = _autofill_external_company_form(target_page, profile)
+        filled = _autofill_external_company_form(target_page, profile, db=db)
         missing_qs = _collect_unfilled_form_questions(target_page)
         for mq in missing_qs[:5]:
             db.record_missing_question("naukri", job.get("company", ""), job.get("title", ""), target_page.url or job.get("job_url", ""), mq)
@@ -809,6 +977,9 @@ def run_naukri_daily_batch(
                 break
             jid = int(job["id"])
             attempted_ids.add(jid)
+            if not job_ids and db.is_company_or_hr_on_cooldown(company=job.get("company", ""), days=30):
+                db.update_job_status(jid, "skipped", "30-day company cooldown active")
+                continue
             worker.set_progress(applied_count, remaining, f"Naukri apply ({applied_count}/{remaining}): {job['title']}")
             res = apply_single_job(page, worker, db, jid)
             if res.get("ok"):

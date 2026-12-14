@@ -40,11 +40,16 @@ jobs:
           TARGET_ROLE: ${{ secrets.TARGET_ROLE }}
           TECH_STACK: ${{ secrets.TECH_STACK }}
           EXPERIENCE_YEARS: ${{ secrets.EXPERIENCE_YEARS }}
+          CURRENT_CTC: ${{ secrets.CURRENT_CTC }}
+          EXPECTED_CTC: ${{ secrets.EXPECTED_CTC }}
           NOTICE_PERIOD: ${{ secrets.NOTICE_PERIOD }}
           LINKEDIN_URL: ${{ secrets.LINKEDIN_URL }}
+          GITHUB_URL: ${{ secrets.GITHUB_URL }}
           RESUME_SUMMARY: ${{ secrets.RESUME_SUMMARY }}
           RESUME_PDF_B64: ${{ secrets.RESUME_PDF_B64 }}
           CLOUD_SESSION_B64: ${{ secrets.CLOUD_SESSION_B64 }}
+          ENABLE_CLOUD_PORTALS: ${{ vars.ENABLE_CLOUD_PORTALS || 'false' }}
+          CODESPACE_DASHBOARD_URL: ${{ vars.CODESPACE_DASHBOARD_URL || '' }}
         run: |
           if [ "${{ github.event_name }}" = "schedule" ]; then
             python cloud_runner.py --once-daily

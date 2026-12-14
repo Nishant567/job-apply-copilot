@@ -63,8 +63,11 @@ def _hydrate_profile_from_env(db: Database) -> dict[str, Any]:
         "TARGET_ROLE": "target_role",
         "TECH_STACK": "tech_stack",
         "EXPERIENCE_YEARS": "experience_years",
+        "CURRENT_CTC": "current_ctc",
+        "EXPECTED_CTC": "expected_ctc",
         "NOTICE_PERIOD": "notice_period",
         "LINKEDIN_URL": "linkedin_url",
+        "GITHUB_URL": "github_url",
         "RESUME_SUMMARY": "resume_summary",
     }
     for env_key, field in env_map.items():
@@ -413,6 +416,17 @@ def send_daily_summary_email(
         lines.extend(["", "=== NOTES / ATTENTION NEEDED (LOGINS & QUESTIONS) ==="])
         for err in errors[:10]:
             lines.append(f"  - {err}")
+        dash_url = (os.environ.get("CODESPACE_DASHBOARD_URL") or "").strip()
+        if not dash_url and os.environ.get("CODESPACE_NAME"):
+            dash_url = f"https://{os.environ['CODESPACE_NAME']}-7860.app.github.dev"
+        if dash_url:
+            clean_dash = dash_url.rstrip("/")
+            lines.extend([
+                "",
+                "1-Click Fix Links (Re-login / Answer Custom Questions):",
+                f"  * Open Dashboard: {clean_dash}/",
+                f"  * Open Live Cloud Screen (noVNC): {clean_dash}/vnc/vnc.html?path=vnc/websockify&autoconnect=1&resize=scale&view_only=false",
+            ])
 
     lines.extend(["", "Sent automatically by Daily Job Apply Studio."])
 

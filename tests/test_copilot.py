@@ -963,7 +963,7 @@ class CopilotTests(unittest.TestCase):
                 {
                     "source": "naukri",
                     "title": f".NET Developer {idx}",
-                    "company": "CoA",
+                    "company": f"CoA-{idx}",
                     "match_score": 90,
                     "job_url": f"https://naukri.com/job-initial-{idx}",
                     "apply_type": "naukri_direct",
@@ -978,7 +978,7 @@ class CopilotTests(unittest.TestCase):
                     {
                         "source": "naukri",
                         "title": f".NET Core Dev p{page_num}-{k}",
-                        "company": "CoB",
+                        "company": f"CoB-{page_num}-{k}",
                         "match_score": 85,
                         "job_url": f"https://naukri.com/job-p{page_num}-{query_override}-{k}",
                         "apply_type": "naukri_direct",
@@ -1060,7 +1060,7 @@ class CopilotTests(unittest.TestCase):
                 {
                     "source": "shine",
                     "title": f".NET Shine {idx}",
-                    "company": "ShineCo",
+                    "company": f"ShineCo-{idx}",
                     "match_score": 88,
                     "job_url": f"https://shine.com/j{idx}",
                     "status": "discovered",
@@ -1073,7 +1073,7 @@ class CopilotTests(unittest.TestCase):
                     {
                         "source": platform_key,
                         "title": f".NET Core Shine {k}",
-                        "company": "ShineCo",
+                        "company": f"ShineCo-R-{k}",
                         "match_score": 80,
                         "job_url": f"https://shine.com/replenish-{k}",
                         "status": "discovered",
@@ -1092,6 +1092,79 @@ class CopilotTests(unittest.TestCase):
         ):
             mp_res = run_multiplatform_daily_batch(MagicMock(), IdleWorker(), self.db, platforms=["shine"])  # type: ignore[arg-type]
         self.assertGreaterEqual(mp_res["by_platform"]["shine"], 7)
+
+    def test_phase2_cooldown_expired_cleaner_funnel_and_portal_modes(self) -> None:
+        from app.human_browser import get_saved_portal_logins, is_job_expired_or_closed
+        from app.platforms_engine import PLATFORM_SPECS
+
+        # 1. Portal capability modes
+        self.assertEqual(PLATFORM_SPECS["shine"].mode, "direct_apply")
+        self.assertEqual(PLATFORM_SPECS["jobrapido"].mode, "discovery_only")
+        self.assertEqual(PLATFORM_SPECS["indeed"].mode, "captcha_gated")
+        hub_map = {s["key"]: s for s in get_saved_portal_logins(db=self.db)}
+        self.assertEqual(hub_map["jobrapido"]["mode"], "discovery_only")
+
+        # 2. Expired listing detector
+        exp_page = MagicMock()
+        exp_page.url = "https://www.naukri.com/job-listings-123"
+        exp_page.locator.return_value.first.inner_text.return_value = "Sorry, this job is no longer accepting applications."
+        self.assertIsNotNone(is_job_expired_or_closed(exp_page))
+
+        # 3. 30-day Company / HR Cooldown + Follow-up exemption
+        jid = self.db.upsert_job(
+            {
+                "source": "naukri",
+                "title": ".NET Engineer",
+                "company": "FinTech Labs Pvt. Ltd.",
+                "match_score": 88,
+                "job_url": "https://naukri.com/fintech-1",
+                "status": "discovered",
+            }
+        )
+        self.db.update_job_status(jid, "applied", "Applied")
+        self.assertTrue(self.db.is_company_or_hr_on_cooldown(company="FinTech Labs"))
+        blocked_eid = self.db.add_email_item(
+            {
+                "recipient_email": "hr@fintechlabs.in",
+                "company": "FinTech Labs",
+                "role_title": ".NET Developer",
+                "subject": "Application",
+                "body": "Hi",
+                "status": "approved",
+            }
+        )
+        self.assertEqual(blocked_eid, 0)
+        followup_eid = self.db.add_email_item(
+            {
+                "recipient_email": "hr@fintechlabs.in",
+                "company": "FinTech Labs",
+                "role_title": ".NET Developer",
+                "subject": "Re: Follow up on .NET Developer",
+                "body": "Hi",
+                "status": "approved",
+                "send_method": "smtp_followup",
+            }
+        )
+        self.assertGreater(followup_eid, 0)
+
+        # 4. Stale job archiver & funnel metrics
+        old_jid = self.db.upsert_job(
+            {
+                "source": "cutshort",
+                "title": "Old .NET Job",
+                "company": "OldCo",
+                "match_score": 75,
+                "job_url": "https://cutshort.io/job/old-1",
+                "status": "discovered",
+            }
+        )
+        with self.db.connect() as conn:
+            conn.execute("UPDATE jobs SET created_at = datetime('now', 'localtime', '-30 days') WHERE id = ?", (old_jid,))
+        archived_cnt = self.db.archive_stale_jobs(days=21)
+        self.assertEqual(archived_cnt, 1)
+        funnel = self.db.get_funnel_metrics()
+        self.assertEqual(funnel["jobs_expired"], 1)
+        self.assertGreaterEqual(funnel["jobs_applied_total"], 1)
 
 
 if __name__ == "__main__":
