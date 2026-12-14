@@ -99,12 +99,12 @@ body {
 }
 
 .app-shell {
-  max-inline-size: 1300px;
+  max-inline-size: 1380px;
   inline-size: 100%;
   margin-inline: auto;
-  padding: 1.15rem;
+  padding: 1.25rem 1.25rem 2.75rem;
   display: grid;
-  gap: 1rem;
+  gap: 1.05rem;
 }
 
 .app-shell > *,
@@ -583,10 +583,13 @@ tbody tr:hover {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  padding: 0.22rem 0.6rem;
+  padding: 0.24rem 0.65rem;
   border-radius: 999px;
   font-size: 0.76rem;
   font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: var(--surface-alt);
   border: 1px solid var(--border);
 }
@@ -622,10 +625,12 @@ tbody tr:hover {
   justify-content: center;
   gap: 0.45rem;
   font: inherit;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 600;
-  min-block-size: 42px;
-  padding: 0.45rem 1rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  min-block-size: 40px;
+  padding: 0.45rem 0.95rem;
   border-radius: 10px;
   border: 1px solid var(--border);
   cursor: pointer;
@@ -956,13 +961,161 @@ dialog.modal h3 {
 
 .cell-actions {
   display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.autopilot-hero {
+  display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border-radius: var(--radius);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  background:
+    linear-gradient(135deg, rgba(79, 70, 229, 0.14), rgba(6, 182, 212, 0.12)),
+    var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.autopilot-meta {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.autopilot-meta h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.autopilot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.btn-autopilot {
+  background: linear-gradient(135deg, #6366f1, #06b6d4);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 8px 20px -6px rgba(79, 70, 229, 0.55);
+}
+
+.filter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.filter-chip {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 0.28rem 0.75rem;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.filter-chip[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.skill-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  max-inline-size: 270px;
+}
+
+.skill-chip {
+  display: inline-block;
+  padding: 0.14rem 0.48rem;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.qa-trainer-card {
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: var(--warn-soft);
+  border-radius: 14px;
+  padding: 0.95rem 1.1rem;
+  display: grid;
+  gap: 0.7rem;
+}
+
+.qa-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.65rem 0.85rem;
+}
+
+.qa-question-meta {
+  flex: 1 1 260px;
+  min-inline-size: 0;
+}
+
+.qa-answer-form {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.45rem;
+  align-items: center;
+  flex: 0 1 340px;
+}
+
+.qa-answer-form input {
+  min-block-size: 36px;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.88rem;
+  inline-size: 100%;
+}
+
+.compact-table td:nth-child(2),
+.compact-table td:nth-child(5),
+.compact-table th:nth-child(2),
+.compact-table th:nth-child(5),
+.compact-table th:last-child,
+.compact-table td:last-child {
+  white-space: nowrap;
 }
 
 .snippet-box {
   max-inline-size: 320px;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   color: var(--muted);
   white-space: pre-line;
 }

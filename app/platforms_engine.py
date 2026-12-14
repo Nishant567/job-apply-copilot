@@ -646,6 +646,8 @@ def apply_platform_job(
         full_text = page.locator("main, body").first.inner_text(timeout=2500)
         emails = extract_hr_emails(full_text)
         if emails and not job.get("hr_email"):
+            min_score = int(profile.get("min_naukri_match_score") or 60)
+            score_val = int(job.get("match_score") or 0)
             subj, body = compose_human_email(
                 profile, "", job.get("company", ""), job.get("title", ""), parse_skills(job.get("matched_skills", ""))
             )
@@ -658,7 +660,7 @@ def apply_platform_job(
                     "subject": subj,
                     "body": body,
                     "attachment_path": profile.get("resume_path", ""),
-                    "status": "pending_review",
+                    "status": "approved" if score_val >= min_score else "pending_review",
                 }
             )
     except Exception:
@@ -759,18 +761,36 @@ def run_multiplatform_daily_batch(
     db: Database,
     platforms: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Apply to high-match jobs across all portals with daily limits & anti-ban circuit breakers."""
+    """Apply to high-match jobs across all portals with quota replenishment & anti-ban circuit breakers."""
     profile = db.get_profile()
     min_score = int(profile.get("min_naukri_match_score") or 60)
     usage = db.get_daily_usage()
-    allowed_sources = set(platforms or list(usage["portals"].keys()))
+    allowed_sources = list(platforms or list(usage["portals"].keys()))
+    allowed_set = set(allowed_sources)
 
-    candidates = [
-        j for j in db.list_jobs(limit=250)
-        if j["source"] in allowed_sources
-        and j["status"] in ("discovered", "queued")
-        and int(j.get("match_score") or 0) >= min_score
-    ]
+    def _gather_candidates() -> list[dict[str, Any]]:
+        return sorted(
+            [
+                j for j in db.list_jobs(limit=350)
+                if j["source"] in allowed_set
+                and j["status"] in ("discovered", "queued")
+                and int(j.get("match_score") or 0) >= min_score
+            ],
+            key=lambda j: -int(j.get("match_score") or 0),
+        )
+
+    candidates = _gather_candidates()
+    # If selected portals have fewer queued jobs than remaining quota, auto-discover fresh jobs first
+    have_counts: dict[str, int] = {}
+    for c in candidates:
+        have_counts[c["source"]] = have_counts.get(c["source"], 0) + 1
+    for src in allowed_sources:
+        if worker.should_stop():
+            break
+        rem = usage["portals"].get(src, {}).get("remaining", 0)
+        if rem > 0 and have_counts.get(src, 0) < rem and src != "naukri":
+            search_platform_jobs(page, worker, db, src, max_jobs=max(10, rem + 4), skip_on_gate=True)
+    candidates = _gather_candidates()
 
     applied_count = 0
     per_source_count: dict[str, int] = {}

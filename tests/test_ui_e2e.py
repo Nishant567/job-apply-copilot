@@ -60,12 +60,24 @@ class UiE2ETests(unittest.TestCase):
 
                     page.goto(base_url, wait_until="networkidle")
                     self.assertIn("Daily Job Apply Studio", page.title())
+                    self.assertTrue(page.is_visible("#btn-run-autopilot"))
 
                     # Hidden elements must actually stay invisible when [hidden] is set
                     self.assertFalse(page.is_visible("#human-alert"), "human-alert should be hidden")
                     self.assertFalse(page.is_visible("#btn-stop-inline"), "btn-stop-inline should be hidden")
                     self.assertFalse(page.is_visible("#toast-region"), "toast-region should be hidden")
                     self.assertFalse(page.is_visible("#panel-naukri"), "inactive tab panel should be hidden")
+
+                    # Test Custom Questions Trainer UI & inline persistence
+                    db.record_missing_question("naukri", "Conduent", ".NET Dev", "https://naukri.com/x", "Do you have Azure DevOps CI/CD experience?")
+                    page.reload(wait_until="networkidle")
+                    page.click("#tab-naukri")
+                    self.assertTrue(page.is_visible("#qa-trainer-card"))
+                    page.fill("#qa-trainer-card input", "Yes")
+                    page.click("button[data-action='save-qa']")
+                    page.wait_for_timeout(250)
+                    self.assertFalse(page.is_visible("#qa-trainer-card"))
+                    page.click("#tab-gmail")
 
                     # Check no horizontal overflow on desktop and no tablist overflow at 900px
                     overflow_desktop = page.evaluate(

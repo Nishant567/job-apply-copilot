@@ -96,6 +96,26 @@
       </article>
     </section>
 
+    <section class="autopilot-hero" aria-label="Autopilot Mission Control">
+      <div class="autopilot-meta">
+        <h2>
+          <span>Autopilot Mission Control</span>
+          <span class="badge badge-accent" id="autopilot-schedule-badge">10:00 AM IST Daily</span>
+          <span class="badge badge-warn" id="autopilot-qa-badge" hidden>0 Questions Waiting</span>
+        </h2>
+        <div class="autopilot-chips">
+          <span>Daily Goals: <strong>Naukri min 9/10</strong> • <strong>LinkedIn min 6/7</strong> • <strong>Gmail 10/10</strong></span>
+          <span>•</span>
+          <span id="autopilot-readiness-text">Verified Portals: 0 / 21</span>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" id="btn-run-autopilot" class="btn btn-autopilot">⚡ Run Today's Full Autopilot</button>
+        <button type="button" id="btn-quick-verify" class="btn btn-secondary">Check Real Logins</button>
+        <button type="button" id="btn-quick-login-missing" class="btn btn-secondary">Open Missing in noVNC</button>
+      </div>
+    </section>
+
     <nav class="tabs-shell" aria-label="Workspace Sections">
       <div role="tablist" aria-label="Job Copilot Views" class="tablist">
         <button type="button" role="tab" id="tab-gmail" aria-selected="true" tabindex="0" data-panel="panel-gmail" data-channel="gmail">
@@ -175,8 +195,17 @@
             </div>
           </div>
 
+          <div class="filter-strip">
+            <div class="filter-pills" id="email-filter-pills" role="group" aria-label="Filter emails">
+              <button type="button" class="filter-chip" data-email-filter="all" aria-pressed="true">All</button>
+              <button type="button" class="filter-chip" data-email-filter="approved" aria-pressed="false">Ready to Send</button>
+              <button type="button" class="filter-chip" data-email-filter="pending_review" aria-pressed="false">Review</button>
+              <button type="button" class="filter-chip" data-email-filter="sent" aria-pressed="false">Sent</button>
+            </div>
+          </div>
+
           <div tabindex="0" role="region" aria-label="Queued Gmail applications" class="table-wrapper">
-            <table>
+            <table class="compact-table">
               <thead>
                 <tr>
                   <th>Company &amp; Role</th>
@@ -229,10 +258,28 @@
             </div>
           </div>
 
+          <section id="qa-trainer-card" class="qa-trainer-card" hidden aria-label="Teach Custom Form Answers">
+            <div>
+              <strong>Unanswered Custom Questions (Answer Once — Autopilot Learns Forever)</strong>
+              <p class="hint">These questions paused an auto-apply. Save your answer below and future jobs with the same question will auto-fill without stopping.</p>
+            </div>
+            <div id="qa-trainer-list"></div>
+          </section>
+
+          <div class="filter-strip">
+            <div class="filter-pills" id="job-filter-pills" role="group" aria-label="Filter discovered jobs">
+              <button type="button" class="filter-chip" data-job-filter="all" aria-pressed="true">All Jobs</button>
+              <button type="button" class="filter-chip" data-job-filter="high" aria-pressed="false">High Match</button>
+              <button type="button" class="filter-chip" data-job-filter="needs_human" aria-pressed="false">Needs Answer</button>
+              <button type="button" class="filter-chip" data-job-filter="applied" aria-pressed="false">Applied</button>
+            </div>
+            <button type="button" id="btn-toggle-all-quotas" class="btn btn-small btn-secondary">All 19 Portal Quotas</button>
+          </div>
+
           <div id="portal-usage-pills" class="portal-pills-row"></div>
 
           <div tabindex="0" role="region" aria-label="Matched Jobs List" class="table-wrapper">
-            <table>
+            <table class="compact-table">
               <thead>
                 <tr>
                   <th>Role &amp; Company</th>
@@ -280,7 +327,7 @@
           </div>
 
           <div tabindex="0" role="region" aria-label="LinkedIn Contacts Queue" class="table-wrapper">
-            <table>
+            <table class="compact-table">
               <thead>
                 <tr>
                   <th>Person &amp; Headline</th>

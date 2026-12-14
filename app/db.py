@@ -685,6 +685,27 @@ class Database:
                 (suggested_answer.strip(), qid),
             )
 
+    def find_learned_answer(self, question_text: str) -> str:
+        """Look up a user-saved answer from resolved missing_questions (case/whitespace normalized)."""
+        clean_q = " ".join((question_text or "").split()).strip().lower()
+        if not clean_q:
+            return ""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT question_text, suggested_answer
+                FROM missing_questions
+                WHERE resolved = 1 AND trim(suggested_answer) != ''
+                ORDER BY id DESC
+                LIMIT 100
+                """
+            ).fetchall()
+            for r in rows:
+                saved_q = " ".join(str(r["question_text"] or "").split()).strip().lower()
+                if saved_q == clean_q or (len(saved_q) >= 12 and (saved_q in clean_q or clean_q in saved_q)):
+                    return str(r["suggested_answer"]).strip()
+        return ""
+
     def set_portal_verification(
         self,
         portal_key: str,

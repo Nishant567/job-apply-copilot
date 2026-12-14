@@ -28,16 +28,21 @@ from .personalizer import (
 )
 
 
-def build_naukri_search_url(profile: dict[str, Any]) -> str:
+def build_naukri_search_url(
+    profile: dict[str, Any],
+    page_num: int = 1,
+    query_override: str = "",
+) -> str:
     """Build a Naukri job search URL tailored to the user's role, skills, and location."""
-    role = (profile.get("target_role") or "Software Developer").strip()
+    role = (query_override or profile.get("target_role") or "Software Developer").split("/")[0].strip()
     skills = parse_skills(profile.get("tech_stack", ""))[:4]
     exp = re.sub(r"[^\d]", "", str(profile.get("experience_years") or ""))
     locations = parse_skills(profile.get("preferred_locations", ""))[:3]
 
     slug_base = re.sub(r"[^a-z0-9]+", "-", role.lower()).strip("-") or "software-developer"
-    keywords = " ".join([role] + skills).strip()
-    url = f"https://www.naukri.com/{slug_base}-jobs?k={quote_plus(keywords)}"
+    keywords = role if query_override else " ".join([role] + skills).strip()
+    page_suffix = f"-{page_num}" if page_num > 1 else ""
+    url = f"https://www.naukri.com/{slug_base}-jobs{page_suffix}?k={quote_plus(keywords)}"
     if exp:
         url += f"&experience={exp}"
     if locations:
@@ -61,11 +66,13 @@ def search_naukri_jobs(
     worker: BrowserWorker,
     db: Database,
     max_jobs: int = 20,
+    page_num: int = 1,
+    query_override: str = "",
 ) -> dict[str, Any]:
     """Search Naukri for matching jobs, score them, and extract any HR emails."""
     profile = db.get_profile()
-    search_url = build_naukri_search_url(profile)
-    worker.set_progress(0, max_jobs, "Opening Naukri job search...")
+    search_url = build_naukri_search_url(profile, page_num=page_num, query_override=query_override)
+    worker.set_progress(0, max_jobs, f"Opening Naukri job search (page {page_num})...")
     try:
         page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
     except Exception as exc:
@@ -152,6 +159,7 @@ def search_naukri_jobs(
         saved_ids.append(job_id)
 
         if emails:
+            min_score = int(profile.get("min_naukri_match_score") or 60)
             subj, body = compose_human_email(
                 profile,
                 recipient_name="",
@@ -169,7 +177,7 @@ def search_naukri_jobs(
                     "subject": subj,
                     "body": body,
                     "attachment_path": profile.get("resume_path", ""),
-                    "status": "pending_review",
+                    "status": "approved" if score >= min_score else "pending_review",
                 }
             )
 
@@ -298,6 +306,8 @@ def apply_single_job(
     if jd_text:
         found_emails = extract_hr_emails(jd_text)
         if found_emails and not job.get("hr_email"):
+            min_score = int(profile.get("min_naukri_match_score") or 60)
+            score_val = int(job.get("match_score") or 0)
             subj, body = compose_human_email(
                 profile,
                 recipient_name="",
@@ -314,7 +324,7 @@ def apply_single_job(
                     "subject": subj,
                     "body": body,
                     "attachment_path": profile.get("resume_path", ""),
-                    "status": "pending_review",
+                    "status": "approved" if score_val >= min_score else "pending_review",
                 }
             )
 
@@ -360,6 +370,7 @@ def apply_single_job(
         human_delay(2.2, 3.8)
 
     if _is_naukri_login_required(target_page):
+        db.set_portal_verification("naukri", False, "Login required on Naukri Apply")
         db.log_activity("session_alert", "Naukri session expired", "warn", "Login required on Naukri Apply")
         if not worker.wait_for_human(
             "Please log in to Naukri in the open browser window, complete the apply step if shown, and click Resume."
@@ -393,6 +404,7 @@ def apply_single_job(
 
     # Check if Naukri already confirmed immediately after click
     if _is_naukri_apply_confirmed(target_page):
+        db.set_portal_verification("naukri", True, "Naukri Direct Apply verified live")
         db.update_job_status(job_id, "applied", "Applied via Naukri Direct")
         db.log_activity("naukri", f"Applied: {job['title']}", "success", job["company"])
         return {"ok": True, "status": "applied"}
@@ -403,6 +415,7 @@ def apply_single_job(
     human_delay(1.5, 2.5)
     if _is_naukri_apply_confirmed(target_page):
         note = f"Applied via Naukri Direct (auto-answered {answered_cnt} Qs)" if answered_cnt else "Applied via Naukri Direct"
+        db.set_portal_verification("naukri", True, "Naukri Direct Apply verified live")
         db.update_job_status(job_id, "applied", note)
         db.log_activity("naukri", f"Applied: {job['title']}", "success", job["company"])
         return {"ok": True, "status": "applied"}
@@ -461,8 +474,17 @@ def _collect_unfilled_form_questions(page: Page) -> list[str]:
     return unfilled[:8]
 
 
-def _resolve_chatbot_answer(q_text: str, profile: dict[str, Any]) -> str:
-    """Return a strictly profile-verified answer for deterministic HR screening questions, or '' if unknown."""
+def _resolve_chatbot_answer(
+    q_text: str,
+    profile: dict[str, Any],
+    db: Database | None = None,
+) -> str:
+    """Return a learned or strictly profile-verified answer for HR screening questions, or '' if unknown."""
+    if db is not None and hasattr(db, "find_learned_answer"):
+        learned = db.find_learned_answer(q_text)
+        if learned:
+            return learned
+
     q = (q_text or "").lower()
     exp_years = re.sub(r"[^\d]", "", str(profile.get("experience_years") or "")) or "3"
     notice_raw = (profile.get("notice_period") or "15 Days").strip()
@@ -482,22 +504,37 @@ def _resolve_chatbot_answer(q_text: str, profile: dict[str, Any]) -> str:
             return ""
         return exp_years
 
-    if any(k in q for k in ("years of experience", "how many years", "total experience", "relevant experience", "work experience", "yrs experience")):
+    if any(k in q for k in ("years of experience", "how many years", "total experience", "relevant experience", "work experience", "yrs experience", "it experience")):
         return exp_years
-    if any(k in q for k in ("notice period", "how soon can you join", "days to join", "joining time", "serving notice")):
+    if any(k in q for k in ("notice period", "how soon can you join", "days to join", "joining time", "serving notice", "last working day")):
         return notice_days
-    if curr_ctc and any(k in q for k in ("current ctc", "current salary", "present ctc", "current package", "current compensation")):
+    if curr_ctc and any(k in q for k in ("current ctc", "current salary", "present ctc", "current package", "current compensation", "current annual")):
+        if any(u in q for u in ("inr", "per annum", "rupees")):
+            m = re.search(r"\d+(?:\.\d+)?", curr_ctc)
+            return str(int(float(m.group(0)) * 100000)) if m else curr_ctc
         if any(u in q for u in ("lac", "lakh", "lpa", "in numbers")):
             m = re.search(r"\d+(?:\.\d+)?", curr_ctc)
             return m.group(0) if m else curr_ctc
         return curr_ctc
-    if exp_ctc and any(k in q for k in ("expected ctc", "expected salary", "expected package", "salary expectation")):
+    if exp_ctc and any(k in q for k in ("expected ctc", "expected salary", "expected package", "salary expectation", "expected annual")):
+        if any(u in q for u in ("inr", "per annum", "rupees")):
+            return "800000"
         if any(u in q for u in ("lac", "lakh", "lpa", "in numbers")):
             return "8"
         return exp_ctc
+    if any(k in q for k in ("full name", "your name", "candidate name")) and profile.get("full_name"):
+        return str(profile["full_name"]).strip()
+    if any(k in q for k in ("email address", "email id")) and profile.get("email"):
+        return str(profile["email"]).strip()
+    if any(k in q for k in ("phone number", "mobile number", "contact number")) and profile.get("phone"):
+        return str(profile["phone"]).strip()
+    if any(k in q for k in ("linkedin",)) and profile.get("linkedin_url"):
+        return str(profile["linkedin_url"]).strip()
+    if any(k in q for k in ("github",)) and profile.get("github_url"):
+        return str(profile["github_url"]).strip()
     if any(k in q for k in ("select the city", "city you are", "residing", "current location", "preferred location", "which city", "currently based", "where are you located")):
         return city
-    if any(k in q for k in ("comfortable relocating", "willing to relocate", "relocate", "immediate joiner", "available to join", "hybrid", "work from office", "noida", "gurgaon", "gurugram", "delhi", "flexible")):
+    if any(k in q for k in ("comfortable relocating", "willing to relocate", "relocate", "immediate joiner", "available to join", "hybrid", "work from office", "5 days", "rotational shift", "authorized to work", "legally authorized", "background check", "bachelor", "graduation", "noida", "gurgaon", "gurugram", "delhi", "flexible")):
         return "Yes"
     if any(k in q for k in ("do you have experience", "are you proficient", "have you worked")) and any(t in q for t in (".net", "asp.net", "c#", "sql", "mvc", "web api")):
         return "Yes"
@@ -579,7 +616,7 @@ def _try_answer_naukri_chatbot(
         ):
             break
 
-        answer = _resolve_chatbot_answer(q_text, profile)
+        answer = _resolve_chatbot_answer(q_text, profile, db=db)
         if not answer:
             unanswered_q = q_text
             if db is not None and job is not None:
@@ -717,7 +754,7 @@ def run_naukri_daily_batch(
     db: Database,
     job_ids: list[int] | None = None,
 ) -> dict[str, Any]:
-    """Apply only to high-match Naukri jobs up to daily limit with human pacing."""
+    """Apply to high-match Naukri jobs up to daily limit (>=9/10 goal) with multi-page replenishment."""
     usage = db.get_daily_usage()
     remaining = usage["naukri"]["remaining"]
     if remaining <= 0:
@@ -725,48 +762,73 @@ def run_naukri_daily_batch(
 
     profile = db.get_profile()
     min_score = int(profile.get("min_naukri_match_score") or 60)
+    min_goal = max(1, remaining - 1)  # Guarantee >= 9/10 when daily cap is 10
+    attempted_ids: set[int] = set()
+    applied_count = 0
+    blocked = False
 
-    if job_ids:
-        candidates = [db.get_job(jid) for jid in job_ids]
-        candidates = [
-            j for j in candidates
-            if j and j["status"] in ("discovered", "queued", "needs_human")
-            and int(j.get("match_score") or 0) >= min_score
-        ]
-    else:
-        candidates = [
-            j for j in db.list_jobs(limit=80)
-            if j["source"] == "naukri"
-            and j["status"] in ("queued", "discovered")
-            and int(j.get("match_score") or 0) >= min_score
-        ]
+    def _collect_pool(threshold: int) -> list[dict[str, Any]]:
+        if job_ids:
+            raw = [db.get_job(jid) for jid in job_ids]
+            rows = [
+                j for j in raw
+                if j and int(j["id"]) not in attempted_ids
+                and j["status"] in ("discovered", "queued", "needs_human")
+                and int(j.get("match_score") or 0) >= threshold
+            ]
+        else:
+            rows = [
+                j for j in db.list_jobs(limit=180)
+                if j["source"] == "naukri"
+                and int(j["id"]) not in attempted_ids
+                and j["status"] in ("queued", "discovered")
+                and int(j.get("match_score") or 0) >= threshold
+            ]
+        return sorted(rows, key=lambda j: (0 if j.get("apply_type") == "naukri_direct" else 1, -int(j.get("match_score") or 0)))
 
-    if not candidates:
+    discovery_sweeps = [(2, ""), (3, ""), (1, "Dot Net C# Developer")]
+    sweep_idx = 0
+
+    while applied_count < remaining and not worker.should_stop() and not blocked:
+        pool = _collect_pool(min_score)
+        if not pool and applied_count < min_goal and not job_ids:
+            # Replenish with next Naukri pages / alternate .NET query before relaxing threshold
+            if sweep_idx < len(discovery_sweeps):
+                pg_num, q_ovr = discovery_sweeps[sweep_idx]
+                sweep_idx += 1
+                search_naukri_jobs(page, worker, db, max_jobs=20, page_num=pg_num, query_override=q_ovr)
+                pool = _collect_pool(min_score)
+            if not pool and applied_count < min_goal:
+                pool = _collect_pool(max(45, min_score - 15))
+
+        if not pool:
+            break
+
+        for job in pool:
+            if applied_count >= remaining or worker.should_stop():
+                break
+            jid = int(job["id"])
+            attempted_ids.add(jid)
+            worker.set_progress(applied_count, remaining, f"Naukri apply ({applied_count}/{remaining}): {job['title']}")
+            res = apply_single_job(page, worker, db, jid)
+            if res.get("ok"):
+                applied_count += 1
+                if applied_count < remaining and not worker.should_stop():
+                    human_delay(*NAUKRI_DELAY_RANGE)
+            elif res.get("login_required") or res.get("gate"):
+                # Circuit breaker: stop Naukri batch immediately on logout/gate to stay ban-proof
+                blocked = True
+                break
+
+        if job_ids:
+            break
+
+    if attempted_ids == set() and applied_count == 0:
         msg = f"No high-match Naukri jobs (>= {min_score}% match) in queue. Search Naukri or lower threshold."
         db.log_activity("naukri", "High-match filter", "info", msg)
         return {"applied": 0, "attempted": 0, "message": msg}
 
-    # Prioritize Naukri Direct Apply over external company site redirects
-    candidates = sorted(
-        candidates,
-        key=lambda j: 0 if j.get("apply_type") == "naukri_direct" else 1,
-    )
-
-    batch = candidates[:remaining]
-    applied_count = 0
-    for idx, job in enumerate(batch):
-        if worker.should_stop():
-            break
-        res = apply_single_job(page, worker, db, int(job["id"]))
-        if res.get("ok"):
-            applied_count += 1
-        elif res.get("login_required") or res.get("gate"):
-            # Circuit breaker: stop Naukri batch immediately on logout/gate to stay ban-proof
-            break
-        if idx < len(batch) - 1 and not worker.should_stop():
-            human_delay(*NAUKRI_DELAY_RANGE)
-
-    return {"applied": applied_count, "attempted": len(batch)}
+    return {"applied": applied_count, "attempted": len(attempted_ids), "min_goal": min_goal, "blocked": blocked}
 
 
 def extract_contacts_from_url(

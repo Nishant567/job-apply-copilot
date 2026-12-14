@@ -23,8 +23,10 @@ class DailyCloudScheduler:
         self.enabled = os.environ.get("ENABLE_CLOUD_SCHEDULER", "").lower() in ("1", "true", "yes")
         self.target_hour_ist = int(os.environ.get("SCHEDULE_HOUR_IST") or 10)
         self.last_run_date = ""
+        self._autopilot_lock = threading.Lock()
         self.status: dict[str, Any] = {
             "enabled": self.enabled,
+            "autopilot_running": False,
             "target_time_ist": f"{self.target_hour_ist:02d}:00 IST",
             "last_run_date": "",
             "last_result": None,
@@ -35,6 +37,23 @@ class DailyCloudScheduler:
 
     def get_status(self) -> dict[str, Any]:
         return dict(self.status)
+
+    def run_full_autopilot_async(self) -> bool:
+        """Launch a complete full-day autopilot cycle in the background immediately."""
+        with self._autopilot_lock:
+            if self.status.get("autopilot_running"):
+                return False
+            self.status["autopilot_running"] = True
+
+        def _bg() -> None:
+            try:
+                self.run_once_now()
+            finally:
+                with self._autopilot_lock:
+                    self.status["autopilot_running"] = False
+
+        threading.Thread(target=_bg, name="ManualAutopilotRun", daemon=True).start()
+        return True
 
     def run_once_now(self) -> dict[str, Any]:
         """Execute one full cloud cycle safely without ever hanging on interactive human prompts."""
@@ -131,10 +150,25 @@ class DailyCloudScheduler:
                 done_evt.wait(timeout=600)
 
         queue_due_followups(self.db, days_wait=4, max_followups=3)
+        # Promote any pending_review HR emails tied to high-match roles or auto-harvest top-up up to daily Gmail cap
+        min_score = int(profile.get("min_naukri_match_score") or 60)
         usage = self.db.get_daily_usage()
         remaining = usage["gmail"]["remaining"]
+        approved_now = [e for e in self.db.list_emails(limit=80) if e["status"] == "approved"]
+        if len(approved_now) < remaining:
+            jobs_by_id = {int(j["id"]): j for j in self.db.list_jobs(limit=250)}
+            for e in self.db.list_emails(limit=100):
+                if len(approved_now) >= remaining:
+                    break
+                if e["status"] == "pending_review" and e.get("recipient_email"):
+                    linked_score = int((jobs_by_id.get(int(e.get("job_id") or 0)) or {}).get("match_score") or min_score)
+                    if linked_score >= min_score:
+                        self.db.update_email(int(e["id"]), {"status": "approved"})
+                        e["status"] = "approved"
+                        approved_now.append(e)
+
         candidates = [
-            e for e in self.db.list_emails(limit=50)
+            e for e in self.db.list_emails(limit=80)
             if e["status"] == "approved"
         ][:remaining]
 

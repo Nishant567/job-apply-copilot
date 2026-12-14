@@ -194,8 +194,10 @@ def create_handler(state: AppState):
                     {
                         "usage": state.db.get_daily_usage(),
                         "worker": state.worker.get_status(),
+                        "scheduler": state.scheduler.get_status(),
                         "email_batch": dict(state.email_batch_status),
                         "login_statuses": get_saved_portal_logins(db=state.db),
+                        "missing_questions": state.db.list_missing_questions(unresolved_only=True, limit=40),
                         "missing_questions_count": len(state.db.list_missing_questions(unresolved_only=True, limit=40)),
                     }
                 )
@@ -214,6 +216,17 @@ def create_handler(state: AppState):
                 data = self._read_json()
             except Exception as exc:
                 return self._send_json({"error": f"Invalid JSON: {exc}"}, HTTPStatus.BAD_REQUEST)
+
+            if path == "/api/autopilot/run":
+                if state.worker.get_status().get("state") in ("running", "waiting_human"):
+                    return self._send_json(
+                        {"ok": False, "error": "A browser task is currently active. Stop or resume it first."},
+                        HTTPStatus.CONFLICT,
+                    )
+                started = state.scheduler.run_full_autopilot_async()
+                if not started:
+                    return self._send_json({"ok": False, "error": "Full Autopilot cycle is already running."}, HTTPStatus.CONFLICT)
+                return self._send_json({"ok": True})
 
             if path == "/api/verify-pin":
                 pin = str(data.get("pin") or "").strip()

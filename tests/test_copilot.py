@@ -944,6 +944,110 @@ class CopilotTests(unittest.TestCase):
         self.assertEqual(res["portal_report"]["portal_applied"]["applied"], 3)
         self.assertEqual(res["portal_report"]["portal_applied"]["by_platform"], {"naukri": 1, "shine": 2})
 
+    def test_learned_qa_memory_and_quota_replenishment_targets(self) -> None:
+        from app.linkedin_engine import run_linkedin_daily_batch
+        from app.naukri_engine import _resolve_chatbot_answer, run_naukri_daily_batch
+
+        # 1. Resolved missing_questions answer must be learned & auto-reused
+        qid = self.db.record_missing_question(
+            "naukri", "Conduent", ".NET Developer", "https://naukri.com/c1", "Are you comfortable with 24x7 support?"
+        )
+        self.assertEqual(_resolve_chatbot_answer("Are you comfortable with 24x7 support?", self.profile, db=self.db), "")
+        self.db.resolve_missing_question(qid, "Yes")
+        self.assertEqual(_resolve_chatbot_answer("Are you comfortable with 24x7 support?", self.profile, db=self.db), "Yes")
+
+        # 2. Naukri batch replenishes from page 2 until >=9/10 goal instead of stopping at 2/10
+        self.db.update_profile({"min_naukri_match_score": 60, "daily_naukri_limit": 10})
+        for idx in range(3):
+            self.db.upsert_job(
+                {
+                    "source": "naukri",
+                    "title": f".NET Developer {idx}",
+                    "company": "CoA",
+                    "match_score": 90,
+                    "job_url": f"https://naukri.com/job-initial-{idx}",
+                    "apply_type": "naukri_direct",
+                    "status": "discovered",
+                }
+            )
+
+        def fake_naukri_search(page, worker, db, max_jobs=20, page_num=1, query_override=""):
+            ids = []
+            for k in range(10):
+                jid = db.upsert_job(
+                    {
+                        "source": "naukri",
+                        "title": f".NET Core Dev p{page_num}-{k}",
+                        "company": "CoB",
+                        "match_score": 85,
+                        "job_url": f"https://naukri.com/job-p{page_num}-{query_override}-{k}",
+                        "apply_type": "naukri_direct",
+                        "status": "discovered",
+                    }
+                )
+                ids.append(jid)
+            return {"found": len(ids), "job_ids": ids}
+
+        def fake_naukri_apply(page, worker, db, job_id):
+            db.update_job_status(job_id, "applied", "Mock applied")
+            return {"ok": True, "status": "applied"}
+
+        class IdleWorker:
+            def set_progress(self, *a, **kw):
+                pass
+
+            def should_stop(self):
+                return False
+
+        with (
+            patch("app.naukri_engine.search_naukri_jobs", side_effect=fake_naukri_search),
+            patch("app.naukri_engine.apply_single_job", side_effect=fake_naukri_apply),
+            patch("app.naukri_engine.human_delay"),
+        ):
+            n_res = run_naukri_daily_batch(MagicMock(), IdleWorker(), self.db)  # type: ignore[arg-type]
+        self.assertGreaterEqual(n_res["applied"], 9)
+
+        # 3. LinkedIn batch skips unmessageable contacts & replenishes until >=6/7 goal
+        self.db.update_profile({"daily_linkedin_limit": 7})
+        for idx in range(3):
+            self.db.upsert_linkedin_contact(
+                {
+                    "person_name": f"Init Lead {idx}",
+                    "profile_url": f"https://linkedin.com/in/init-{idx}",
+                    "relationship": "connection",
+                    "status": "approved",
+                }
+            )
+
+        def fake_li_search(page, worker, db, custom_query="", max_people=15, audience=""):
+            ids = []
+            for k in range(10):
+                cid = db.upsert_linkedin_contact(
+                    {
+                        "person_name": f"Recruiter {audience}-{k}",
+                        "profile_url": f"https://linkedin.com/in/{audience}-{k}",
+                        "relationship": "connection",
+                        "status": "approved",
+                    }
+                )
+                ids.append(cid)
+            return {"found": len(ids), "contact_ids": ids}
+
+        def fake_li_send(page, worker, db, contact_id, auto_skip_unmessageable=False):
+            if contact_id % 3 == 0 and auto_skip_unmessageable:
+                db.update_linkedin_contact(contact_id, {"status": "skipped"})
+                return {"ok": False, "skipped": True}
+            db.update_linkedin_contact(contact_id, {"status": "sent", "sent_at": now_local_str()})
+            return {"ok": True}
+
+        with (
+            patch("app.linkedin_engine.search_linkedin_people", side_effect=fake_li_search),
+            patch("app.linkedin_engine.send_single_linkedin_outreach", side_effect=fake_li_send),
+            patch("app.linkedin_engine.human_delay"),
+        ):
+            l_res = run_linkedin_daily_batch(MagicMock(), IdleWorker(), self.db)  # type: ignore[arg-type]
+        self.assertGreaterEqual(l_res["sent"], 6)
+
 
 if __name__ == "__main__":
     unittest.main()

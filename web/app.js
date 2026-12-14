@@ -4,13 +4,18 @@ const state = {
   profile: {},
   usage: null,
   worker: null,
+  scheduler: null,
   emailBatch: null,
   jobs: [],
   emails: [],
   linkedin: [],
+  missingQuestions: [],
   logs: [],
   loginStatuses: [],
   gmailCliAvailable: false,
+  jobFilter: "all",
+  emailFilter: "all",
+  showAllQuotas: false,
 };
 
 let toastTimer = null;
@@ -137,9 +142,36 @@ function renderUsage() {
 
   const pillsEl = document.getElementById("portal-usage-pills");
   if (pillsEl && u.portals) {
-    pillsEl.innerHTML = Object.entries(u.portals)
-      .map(([k, v]) => `<span class="badge">${escapeHtml(k)}: ${v.used}/${v.limit} today</span>`)
+    const entries = Object.entries(u.portals);
+    const active = entries.filter(([, v]) => v.used > 0);
+    const shown = state.showAllQuotas ? entries : (active.length ? active : entries.slice(0, 5));
+    pillsEl.innerHTML = shown
+      .map(([k, v]) => {
+        const cls = v.used > 0 ? "badge badge-success" : "badge";
+        return `<span class="${cls}">${escapeHtml(k)}: ${v.used}/${v.limit}</span>`;
+      })
       .join("");
+  }
+
+  const readiness = document.getElementById("autopilot-readiness-text");
+  if (readiness) {
+    const verifiedCnt = (state.loginStatuses || []).filter((x) => x.verified === true).length;
+    const totalCnt = (state.loginStatuses || []).length || 21;
+    readiness.textContent = `Verified Portals: ${verifiedCnt} / ${totalCnt} • Discovery Pool: ${u.totals?.jobs_discovered || 0} jobs`;
+  }
+
+  const schedBadge = document.getElementById("autopilot-schedule-badge");
+  if (schedBadge && state.scheduler) {
+    schedBadge.textContent = state.scheduler.autopilot_running
+      ? "Autopilot Running Now..."
+      : `${state.scheduler.target_time_ist || "10:00 AM IST"} Daily`;
+  }
+
+  const qaBadge = document.getElementById("autopilot-qa-badge");
+  if (qaBadge) {
+    const mqCnt = (state.missingQuestions || []).length;
+    qaBadge.textContent = `${mqCnt} Question${mqCnt === 1 ? "" : "s"} Waiting`;
+    qaBadge.hidden = mqCnt === 0;
   }
 }
 
@@ -178,11 +210,15 @@ function renderWorkerAndBatch() {
 
 function renderEmails() {
   const tbody = document.getElementById("tbody-emails");
-  if (!state.emails.length) {
-    tbody.innerHTML = `<tr><td colspan="5" class="muted">No emails queued yet. Click "+ Add HR / Recruiter Emails" or search Naukri jobs with HR emails.</td></tr>`;
+  const filtered = (state.emails || []).filter((e) => {
+    if (state.emailFilter === "all") return true;
+    return (e.status || "").toLowerCase() === state.emailFilter;
+  });
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="muted">No emails match this filter yet. Click "+ Add HR / Recruiter Emails" or run Full Autopilot.</td></tr>`;
     return;
   }
-  tbody.innerHTML = state.emails
+  tbody.innerHTML = filtered
     .map((e) => {
       const canSend = !["sent", "skipped"].includes(e.status);
       const phoneBadge = e.hr_phone ? `<div class="muted">Mob: ${escapeHtml(e.hr_phone)}</div>` : "";
@@ -193,7 +229,7 @@ function renderEmails() {
         <td>${statusBadge(e.status)}${e.error_msg ? `<div class="muted">${escapeHtml(e.error_msg)}</div>` : ""}</td>
         <td>
           <div class="cell-actions">
-            <button type="button" class="btn btn-small btn-secondary" data-action="edit-email" data-id="${e.id}">Review / Edit</button>
+            <button type="button" class="btn btn-small btn-secondary" data-action="edit-email" data-id="${e.id}">Edit</button>
             ${canSend ? `<button type="button" class="btn btn-small btn-primary" data-action="send-email" data-id="${e.id}">Send</button>` : ""}
             <button type="button" class="btn btn-small btn-ghost" data-action="delete-email" data-id="${e.id}">Remove</button>
           </div>
@@ -203,29 +239,77 @@ function renderEmails() {
     .join("");
 }
 
-function renderJobs() {
-  const tbody = document.getElementById("tbody-jobs");
-  if (!state.jobs.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="muted">No jobs collected yet. Save your Profile first, then click "Find Jobs on Naukri" or "+ Paste Job / JD".</td></tr>`;
+function renderSkillsChips(rawSkills) {
+  const items = String(rawSkills || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!items.length) return `<span class="muted">—</span>`;
+  const shown = items.slice(0, 4).map((s) => `<span class="skill-chip">${escapeHtml(s)}</span>`).join("");
+  const extra = items.length > 4 ? `<span class="skill-chip muted">+${items.length - 4}</span>` : "";
+  return `<div class="skill-chips-row">${shown}${extra}</div>`;
+}
+
+function renderMissingQuestions() {
+  const box = document.getElementById("qa-trainer-card");
+  const list = document.getElementById("qa-trainer-list");
+  if (!box || !list) return;
+  const qs = (state.missingQuestions || []).filter(
+    (q) => !String(q.question_text || "").toLowerCase().includes("thank you for your responses")
+  );
+  if (!qs.length) {
+    box.hidden = true;
+    list.innerHTML = "";
     return;
   }
+  box.hidden = false;
+  list.innerHTML = qs
+    .map((q) => `<div class="qa-row">
+      <div class="qa-question-meta">
+        <strong>${escapeHtml(q.company || q.source || "Portal")} • ${escapeHtml(q.job_title || "")}</strong>
+        <div class="hint">${escapeHtml(q.question_text)}</div>
+      </div>
+      <div class="qa-answer-form">
+        <input type="text" id="qa-ans-${q.id}" placeholder="Type 1-time answer (e.g. Yes, 3, Noida)...">
+        <button type="button" class="btn btn-small btn-primary" data-action="save-qa" data-id="${q.id}">Save Forever</button>
+      </div>
+    </div>`)
+    .join("");
+}
+
+function renderJobs() {
+  const tbody = document.getElementById("tbody-jobs");
   const minScore = Number(state.profile?.min_naukri_match_score ?? 60);
-  tbody.innerHTML = state.jobs
+  const portalChoice = document.getElementById("portal-select")?.value || "all";
+  const filtered = (state.jobs || []).filter((j) => {
+    if (portalChoice !== "all" && j.source !== portalChoice && !(portalChoice === "naukri" && j.source === "company")) {
+      return false;
+    }
+    if (state.jobFilter === "high") return Number(j.match_score || 0) >= minScore;
+    if (state.jobFilter === "needs_human") return j.status === "needs_human";
+    if (state.jobFilter === "applied") return j.status === "applied";
+    return true;
+  });
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="muted">No matching jobs in this view yet. Run Full Autopilot or Search Selected Portal.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = filtered
     .map((j) => {
       const isHigh = Number(j.match_score || 0) >= minScore;
       const matchBadge = isHigh
-        ? `<span class="badge badge-success">${j.match_score}% High Match</span>`
-        : `<span class="badge badge-warn">${j.match_score}% Low Match</span>`;
+        ? `<span class="badge badge-success">${j.match_score}% Match</span>`
+        : `<span class="badge badge-warn">${j.match_score}% Low</span>`;
       const hrText = j.hr_email
         ? `HR: ${escapeHtml(j.hr_email)}${j.hr_phone ? `<br><span class="muted">${escapeHtml(j.hr_phone)}</span>` : ""}`
-        : (j.hr_phone ? `Mob: ${escapeHtml(j.hr_phone)}` : escapeHtml((j.apply_type || "").replaceAll("_", " ")));
+        : (j.hr_phone ? `Mob: ${escapeHtml(j.hr_phone)}` : `<span class="badge">${escapeHtml(j.source || "naukri")}</span>`);
       const linkHtml = j.job_url
         ? `<a href="${escapeHtml(j.job_url)}" target="_blank" rel="noopener noreferrer">Open link</a>`
         : "";
       return `<tr>
         <td><strong>${escapeHtml(j.title)}</strong><br><span class="muted">${escapeHtml(j.company)} ${j.location ? "• " + escapeHtml(j.location) : ""}</span><br>${linkHtml}</td>
         <td>${matchBadge}</td>
-        <td><span class="snippet-box">${escapeHtml(j.matched_skills || j.skills_found || "—")}</span></td>
+        <td>${renderSkillsChips(j.matched_skills || j.skills_found)}</td>
         <td>${hrText}</td>
         <td>${statusBadge(j.status)}${j.notes ? `<div class="muted">${escapeHtml(j.notes)}</div>` : ""}</td>
         <td>
@@ -242,7 +326,7 @@ function renderJobs() {
 function renderLinkedIn() {
   const tbody = document.getElementById("tbody-linkedin");
   if (!state.linkedin.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="muted">No LinkedIn people queued yet. Click "Find Top 10 People" to search recruiters and hiring leads.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="muted">No LinkedIn contacts queued yet. Click "Find Connections & Followers" or "Run Today's Full Autopilot".</td></tr>`;
     return;
   }
   tbody.innerHTML = state.linkedin
@@ -329,10 +413,12 @@ async function refreshAll() {
   state.profile = data.profile || {};
   state.usage = data.usage;
   state.worker = data.worker;
+  state.scheduler = data.scheduler || null;
   state.emailBatch = data.email_batch;
   state.jobs = data.jobs || [];
   state.emails = data.emails || [];
   state.linkedin = data.linkedin_contacts || [];
+  state.missingQuestions = data.missing_questions || [];
   state.logs = data.logs || [];
   state.loginStatuses = data.login_statuses || [];
   state.gmailCliAvailable = Boolean(data.gmail_cli_available);
@@ -344,6 +430,7 @@ async function refreshAll() {
 
   renderUsage();
   renderWorkerAndBatch();
+  renderMissingQuestions();
   renderEmails();
   renderJobs();
   renderLinkedIn();
@@ -665,6 +752,65 @@ function setupActions() {
     }
   });
 
+  document.getElementById("btn-run-autopilot")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/autopilot/run", {});
+      showToast("Started full daily autopilot (Portals + Naukri 9-10 + LinkedIn 6-7 + Gmail 10)...");
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-quick-verify")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/browser/verify-logins", {});
+      showToast("Checking real live logins across all 21 portals...");
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-quick-login-missing")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/browser/login", { platform: "missing" });
+      showToast("Opened next 5 missing portals in Cloud Browser / noVNC!");
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-toggle-all-quotas")?.addEventListener("click", () => {
+    state.showAllQuotas = !state.showAllQuotas;
+    const btn = document.getElementById("btn-toggle-all-quotas");
+    if (btn) btn.textContent = state.showAllQuotas ? "Hide Empty Quotas" : "All 19 Portal Quotas";
+    renderUsage();
+  });
+
+  document.getElementById("portal-select")?.addEventListener("change", renderJobs);
+
+  document.querySelectorAll("[data-job-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.jobFilter = btn.dataset.jobFilter;
+      document.querySelectorAll("[data-job-filter]").forEach((b) =>
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false")
+      );
+      renderJobs();
+    });
+  });
+
+  document.querySelectorAll("[data-email-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.emailFilter = btn.dataset.emailFilter;
+      document.querySelectorAll("[data-email-filter]").forEach((b) =>
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false")
+      );
+      renderEmails();
+    });
+  });
+
   document.getElementById("btn-verify-logins")?.addEventListener("click", async () => {
     try {
       await apiPost("/api/browser/verify-logins", {});
@@ -935,6 +1081,16 @@ function setupActions() {
         await apiPost("/api/linkedin/run-daily", { contact_id: id });
         showToast("Opening LinkedIn profile to send outreach...");
         await refreshAll();
+      } else if (action === "save-qa") {
+        const inp = document.getElementById(`qa-ans-${id}`);
+        const ans = (inp?.value || "").trim();
+        if (!ans) {
+          showToast("Please enter an answer first.");
+          return;
+        }
+        await apiPost(`/api/missing-questions/${id}/resolve`, { suggested_answer: ans });
+        showToast("Answer saved forever! Future applications will auto-fill this.");
+        await refreshAll();
       }
     } catch (err) {
       showToast(err.message);
@@ -958,7 +1114,12 @@ function setupActions() {
       const prevActive = ["running", "waiting_human"].includes(state.worker?.state) || state.emailBatch?.running;
       state.usage = s.usage;
       state.worker = s.worker;
+      state.scheduler = s.scheduler || state.scheduler;
       state.emailBatch = s.email_batch;
+      if (Array.isArray(s.missing_questions)) {
+        state.missingQuestions = s.missing_questions;
+        renderMissingQuestions();
+      }
       if (Array.isArray(s.login_statuses)) {
         state.loginStatuses = s.login_statuses;
         renderLoginHub();
