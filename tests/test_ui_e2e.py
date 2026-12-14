@@ -60,6 +60,7 @@ class UiE2ETests(unittest.TestCase):
 
                     page.goto(base_url, wait_until="networkidle")
                     self.assertIn("Daily Job Apply Studio", page.title())
+                    page.wait_for_selector("#funnel-metrics-strip .funnel-pill")
                     self.assertTrue(page.is_visible("#btn-run-autopilot"))
                     self.assertTrue(page.is_visible("#funnel-metrics-strip"))
 
