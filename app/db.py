@@ -675,8 +675,27 @@ class Database:
         if unresolved_only:
             query += " AND resolved = 0"
         query += " ORDER BY id DESC LIMIT ?"
+        junk_phrases = (
+            "thank you for your responses",
+            "thank you for applying",
+            "thanks for applying",
+            "application submitted",
+            "response recorded",
+        )
         with self.connect() as conn:
-            return [dict(r) for r in conn.execute(query, (limit,)).fetchall()]
+            rows = [dict(r) for r in conn.execute(query, (limit,)).fetchall()]
+            cleaned: list[dict[str, Any]] = []
+            junk_ids: list[int] = []
+            for r in rows:
+                q_low = str(r.get("question_text") or "").lower()
+                if any(p in q_low for p in junk_phrases):
+                    if not r.get("resolved"):
+                        junk_ids.append(int(r["id"]))
+                    continue
+                cleaned.append(r)
+            for jid in junk_ids:
+                conn.execute("UPDATE missing_questions SET resolved = 1 WHERE id = ?", (jid,))
+            return cleaned
 
     def resolve_missing_question(self, qid: int, suggested_answer: str = "") -> None:
         with self.connect() as conn:

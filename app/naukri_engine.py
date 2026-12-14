@@ -486,7 +486,7 @@ def _resolve_chatbot_answer(
             return learned
 
     q = (q_text or "").lower()
-    exp_years = re.sub(r"[^\d]", "", str(profile.get("experience_years") or "")) or "3"
+    exp_years = re.sub(r"[^\d]", "", str(profile.get("experience_years") or "")) or "4"
     notice_raw = (profile.get("notice_period") or "15 Days").strip()
     notice_days = "15" if "15" in notice_raw else ("0" if "immediate" in notice_raw.lower() else "30")
     city = (parse_skills(profile.get("preferred_locations", "")) or ["Noida"])[0]

@@ -169,7 +169,7 @@ function renderUsage() {
 
   const qaBadge = document.getElementById("autopilot-qa-badge");
   if (qaBadge) {
-    const mqCnt = (state.missingQuestions || []).length;
+    const mqCnt = getActionableMissingQuestions().length;
     qaBadge.textContent = `${mqCnt} Question${mqCnt === 1 ? "" : "s"} Waiting`;
     qaBadge.hidden = mqCnt === 0;
   }
@@ -250,13 +250,17 @@ function renderSkillsChips(rawSkills) {
   return `<div class="skill-chips-row">${shown}${extra}</div>`;
 }
 
+function getActionableMissingQuestions() {
+  return (state.missingQuestions || []).filter(
+    (q) => !String(q.question_text || "").toLowerCase().includes("thank you for your responses")
+  );
+}
+
 function renderMissingQuestions() {
   const box = document.getElementById("qa-trainer-card");
   const list = document.getElementById("qa-trainer-list");
   if (!box || !list) return;
-  const qs = (state.missingQuestions || []).filter(
-    (q) => !String(q.question_text || "").toLowerCase().includes("thank you for your responses")
-  );
+  const qs = getActionableMissingQuestions();
   if (!qs.length) {
     box.hidden = true;
     list.innerHTML = "";
@@ -750,6 +754,23 @@ function setupActions() {
     } catch (err) {
       showToast(err.message);
     }
+  });
+
+  document.getElementById("btn-cloud-vnc")?.addEventListener("click", async () => {
+    if (state.worker?.state === "idle") {
+      try {
+        await apiPost("/api/browser/login", { platform: "missing" });
+        showToast("Opening Chrome with your next 5 missing portals inside noVNC...");
+        await refreshAll();
+      } catch {
+        // Ignore if another task started simultaneously
+      }
+    }
+  });
+
+  document.getElementById("autopilot-qa-badge")?.addEventListener("click", () => {
+    document.getElementById("tab-naukri")?.click();
+    document.getElementById("qa-trainer-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
   });
 
   document.getElementById("btn-run-autopilot")?.addEventListener("click", async () => {

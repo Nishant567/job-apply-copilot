@@ -1048,6 +1048,51 @@ class CopilotTests(unittest.TestCase):
             l_res = run_linkedin_daily_batch(MagicMock(), IdleWorker(), self.db)  # type: ignore[arg-type]
         self.assertGreaterEqual(l_res["sent"], 6)
 
+        # 4. Greeting junk in missing_questions is filtered/auto-resolved cleanly, & portals target min(limit-1)/limit
+        from app.platforms_engine import run_multiplatform_daily_batch
+
+        self.db.record_missing_question("naukri", "Vlink", "Dot Net", "https://naukri.com/v1", "Thank you for your responses.")
+        self.assertEqual(self.db.list_missing_questions(), [])
+        self.assertEqual(_resolve_chatbot_answer("How many years of experience do you have?", {}), "4")
+
+        for idx in range(2):
+            self.db.upsert_job(
+                {
+                    "source": "shine",
+                    "title": f".NET Shine {idx}",
+                    "company": "ShineCo",
+                    "match_score": 88,
+                    "job_url": f"https://shine.com/j{idx}",
+                    "status": "discovered",
+                }
+            )
+
+        def fake_shine_search(page, worker, db, platform_key, max_jobs=14, skip_on_gate=True):
+            for k in range(10):
+                db.upsert_job(
+                    {
+                        "source": platform_key,
+                        "title": f".NET Core Shine {k}",
+                        "company": "ShineCo",
+                        "match_score": 80,
+                        "job_url": f"https://shine.com/replenish-{k}",
+                        "status": "discovered",
+                    }
+                )
+            return {"found": 10}
+
+        def fake_plat_apply(page, worker, db, job_id):
+            db.update_job_status(job_id, "applied", "Mock applied")
+            return {"ok": True, "status": "applied"}
+
+        with (
+            patch("app.platforms_engine.search_platform_jobs", side_effect=fake_shine_search),
+            patch("app.platforms_engine.apply_platform_job", side_effect=fake_plat_apply),
+            patch("app.platforms_engine.human_delay"),
+        ):
+            mp_res = run_multiplatform_daily_batch(MagicMock(), IdleWorker(), self.db, platforms=["shine"])  # type: ignore[arg-type]
+        self.assertGreaterEqual(mp_res["by_platform"]["shine"], 7)
+
 
 if __name__ == "__main__":
     unittest.main()

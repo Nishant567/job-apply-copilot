@@ -286,7 +286,7 @@ def build_platform_search_url(platform_key: str, profile: dict[str, Any]) -> str
     primary_query, default_slug = _clean_search_terms(profile)
     slug = _canonical_platform_slug(profile, default_slug, platform_key)
     loc = (parse_skills(profile.get("preferred_locations", "")) or ["India"])[0]
-    exp = re.sub(r"[^\d]", "", str(profile.get("experience_years") or "")) or "3"
+    exp = re.sub(r"[^\d]", "", str(profile.get("experience_years") or "")) or "4"
 
     url_map = {
         "nexthire": f"https://www.google.com/search?q={quote_plus('(site:nexthire.in OR site:nexthire.co OR site:mynexthire.com) ' + primary_query + ' hiring')}",
@@ -761,56 +761,65 @@ def run_multiplatform_daily_batch(
     db: Database,
     platforms: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Apply to high-match jobs across all portals with quota replenishment & anti-ban circuit breakers."""
+    """Apply to high-match jobs across all portals targeting min (limit-1)/limit per portal."""
     profile = db.get_profile()
     min_score = int(profile.get("min_naukri_match_score") or 60)
     usage = db.get_daily_usage()
     allowed_sources = list(platforms or list(usage["portals"].keys()))
-    allowed_set = set(allowed_sources)
 
-    def _gather_candidates() -> list[dict[str, Any]]:
+    def _gather_for(src: str, threshold: int, tried_ids: set[int]) -> list[dict[str, Any]]:
         return sorted(
             [
-                j for j in db.list_jobs(limit=350)
-                if j["source"] in allowed_set
+                j for j in db.list_jobs(limit=400)
+                if j["source"] == src
+                and int(j["id"]) not in tried_ids
                 and j["status"] in ("discovered", "queued")
-                and int(j.get("match_score") or 0) >= min_score
+                and int(j.get("match_score") or 0) >= threshold
             ],
             key=lambda j: -int(j.get("match_score") or 0),
         )
 
-    candidates = _gather_candidates()
-    # If selected portals have fewer queued jobs than remaining quota, auto-discover fresh jobs first
-    have_counts: dict[str, int] = {}
-    for c in candidates:
-        have_counts[c["source"]] = have_counts.get(c["source"], 0) + 1
-    for src in allowed_sources:
-        if worker.should_stop():
-            break
-        rem = usage["portals"].get(src, {}).get("remaining", 0)
-        if rem > 0 and have_counts.get(src, 0) < rem and src != "naukri":
-            search_platform_jobs(page, worker, db, src, max_jobs=max(10, rem + 4), skip_on_gate=True)
-    candidates = _gather_candidates()
-
     applied_count = 0
     per_source_count: dict[str, int] = {}
     blocked_sources: set[str] = set()
-    for job in candidates:
-        if worker.should_stop():
-            break
-        src = job["source"]
-        if src in blocked_sources:
+
+    for src in allowed_sources:
+        if worker.should_stop() or src in blocked_sources:
             continue
-        rem = usage["portals"].get(src, {}).get("remaining", 0) - per_source_count.get(src, 0)
+        rem = usage["portals"].get(src, {}).get("remaining", 0)
         if rem <= 0:
             continue
-        res = apply_platform_job(page, worker, db, int(job["id"]))
-        if res.get("ok"):
-            applied_count += 1
-            per_source_count[src] = per_source_count.get(src, 0) + 1
-            human_delay(*NAUKRI_DELAY_RANGE)
-        elif res.get("login_required") or res.get("gate"):
-            # Anti-ban circuit breaker: never keep retrying a logged-out or gated portal in the same batch
-            blocked_sources.add(src)
+        min_goal = max(1, rem - 1)  # Guarantee e.g. >=7/8 on 8-cap portals & >=5/6 on 6-cap portals
+        src_applied = 0
+        tried_ids: set[int] = set()
+        searched_fresh = False
+
+        while src_applied < rem and not worker.should_stop() and src not in blocked_sources:
+            pool = _gather_for(src, min_score, tried_ids)
+            if not pool and src_applied < min_goal and not searched_fresh and src != "naukri":
+                searched_fresh = True
+                search_platform_jobs(page, worker, db, src, max_jobs=max(14, rem * 2), skip_on_gate=True)
+                pool = _gather_for(src, min_score, tried_ids)
+            if not pool and src_applied < min_goal:
+                pool = _gather_for(src, max(45, min_score - 15), tried_ids)
+            if not pool:
+                break
+
+            for job in pool:
+                if src_applied >= rem or worker.should_stop():
+                    break
+                jid = int(job["id"])
+                tried_ids.add(jid)
+                res = apply_platform_job(page, worker, db, jid)
+                if res.get("ok"):
+                    applied_count += 1
+                    src_applied += 1
+                    per_source_count[src] = src_applied
+                    if src_applied < rem and not worker.should_stop():
+                        human_delay(*NAUKRI_DELAY_RANGE)
+                elif res.get("login_required") or res.get("gate"):
+                    # Anti-ban circuit breaker: stop retrying logged-out/gated portal
+                    blocked_sources.add(src)
+                    break
 
     return {"applied": applied_count, "by_platform": per_source_count, "blocked_portals": sorted(blocked_sources)}

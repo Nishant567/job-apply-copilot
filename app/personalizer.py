@@ -603,7 +603,7 @@ def compose_followup_email(
     full_name = (profile.get("full_name") or "Nishant Upadhyay").strip()
     raw_target = (profile.get("target_role") or "ASP.NET Core Developer").split("/")[0].strip()
     notice = (profile.get("notice_period") or "Immediate / 15 Days").strip()
-    exp = (profile.get("experience_years") or "3").strip().rstrip("+")
+    exp = (profile.get("experience_years") or "4").strip().rstrip("+")
     company_clean = _clean_company_label(company)
     target_opening = _clean_role_title(role_title, raw_target)
 

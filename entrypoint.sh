@@ -37,10 +37,10 @@ sleep 2
 fluxbox >/tmp/fluxbox.log 2>&1 &
 echo $! >> "$PID_FILE"
 
-# Keep x11vnc bound cleanly on IPv4 127.0.0.1:5900 with XDamage disabled for stability
+# Keep x11vnc bound cleanly on IPv4 127.0.0.1:5900 with -xkb for full virtual Xvfb keyboard/password typing & mouse input
 (
   while true; do
-    x11vnc -display :99 -listen 127.0.0.1 -rfbport 5900 -forever -shared -nopw -noxdamage -noxfixes -noxrecord -wait 20 -defer 20 -quiet || true
+    x11vnc -display :99 -listen 127.0.0.1 -rfbport 5900 -forever -shared -nopw -xkb -skip_lockkeys -repeat -noxdamage -noxfixes -wait 20 -defer 20 || true
     sleep 1
   done
 ) >/tmp/x11vnc.log 2>&1 &
