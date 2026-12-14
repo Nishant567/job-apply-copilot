@@ -319,8 +319,15 @@ def verify_portal_logins(
         reason = "Verification failed"
         try:
             page.goto(verify_url, wait_until="domcontentloaded", timeout=22000)
-            human_delay(1.3, 2.2)
+            human_delay(1.8, 2.6)
             verified, reason = _inspect_live_portal_auth(page, key)
+            if not verified and "empty or blocked" in reason.lower():
+                human_delay(1.8, 2.4)
+                verified, reason = _inspect_live_portal_auth(page, key)
+            if not verified and key == "naukri" and "empty or blocked" in reason.lower():
+                page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=22000)
+                human_delay(2.0, 2.8)
+                verified, reason = _inspect_live_portal_auth(page, key)
         except Exception as exc:
             verified = False
             reason = f"Load timeout/error: {str(exc).splitlines()[0][:100]}"
@@ -410,11 +417,13 @@ def detect_human_gate(page: Page) -> str | None:
     if any(k in url for k in ("checkpoint/challenge", "/uas/login", "authwall")):
         return "Login or security verification required in browser window."
     try:
-        snippet = page.locator("body").inner_text(timeout=2000)[:3000].lower()
+        raw_snippet = page.locator("body").inner_text(timeout=2000)
+        snippet = raw_snippet[:3000].lower() if isinstance(raw_snippet, str) else ""
     except Exception:
         snippet = ""
+    cleaned_snippet = re.sub(r"protected by recaptcha\b", "", snippet)
     for marker in HUMAN_GATE_MARKERS:
-        if marker in snippet:
+        if marker in cleaned_snippet:
             return f"Human verification needed ({marker}). Please complete it in the browser window."
     return None
 

@@ -885,7 +885,14 @@ class CopilotTests(unittest.TestCase):
         self.assertTrue(shine_live["logged_in"])
         self.assertEqual(shine_live["verified_state"], "verified")
 
-        # 3. _inspect_live_portal_auth distinguishes login redirect vs live dashboard
+        # 3. _inspect_live_portal_auth distinguishes login redirect vs live dashboard & ignores footer reCAPTCHA badge
+        from app.human_browser import detect_human_gate
+
+        badge_page = MagicMock()
+        badge_page.url = "https://in.jobrapido.com/?w=software+developer&l=india"
+        badge_page.locator.return_value.inner_text.return_value = "18 jobs found. Protected by reCAPTCHA privacy policy."
+        self.assertIsNone(detect_human_gate(badge_page))
+
         fake_page = MagicMock()
         fake_page.url = "https://www.shine.com/myshine/mydashboard/"
         fake_page.locator.return_value.first.inner_text.return_value = "My Shine Dashboard | Applied Jobs | Logout"
