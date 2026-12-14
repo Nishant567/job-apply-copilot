@@ -423,14 +423,15 @@ class CopilotTests(unittest.TestCase):
         from app.config import PLATFORM_DAILY_LIMITS
         from app.platforms_engine import PLATFORM_SPECS, build_platform_search_url
 
-        self.assertEqual(len(PLATFORM_DAILY_LIMITS), 18)
+        self.assertEqual(len(PLATFORM_DAILY_LIMITS), 19)
+        self.assertIn("jobrapido", PLATFORM_DAILY_LIMITS)
         for key in PLATFORM_SPECS:
             url = build_platform_search_url(key, self.profile)
             self.assertTrue(url.startswith("https://"), f"Bad URL for {key}: {url}")
 
         usage = self.db.get_daily_usage()
         self.assertIn("portals", usage)
-        self.assertEqual(len(usage["portals"]), 18)
+        self.assertEqual(len(usage["portals"]), 19)
         self.assertEqual(usage["portals"]["nexthire"]["limit"], 8)
         self.assertEqual(usage["portals"]["uplers"]["limit"], 8)
         self.assertEqual(usage["portals"]["snaphunt"]["limit"], 8)
@@ -583,7 +584,7 @@ class CopilotTests(unittest.TestCase):
         statuses = get_saved_portal_logins(data_dir=data_dir, profile_dir=prof_dir)
         by_key = {s["key"]: s for s in statuses}
         self.assertEqual(len(statuses), len(LOGIN_PORTAL_TARGETS))
-        self.assertEqual(len(statuses), 20)
+        self.assertEqual(len(statuses), 21)
         self.assertTrue(by_key["linkedin"]["logged_in"])
         self.assertTrue(by_key["naukri"]["logged_in"])
         self.assertTrue(by_key["hirist"]["logged_in"])
@@ -836,6 +837,105 @@ class CopilotTests(unittest.TestCase):
         worker._context.add_cookies.assert_called_once()
         added = worker._context.add_cookies.call_args[0][0]
         self.assertEqual([c["name"] for c in added], ["nauk_at"])
+
+    def test_false_positive_cookies_live_verification_and_scheduler_multiplatform_apply(self) -> None:
+        from app.human_browser import _inspect_live_portal_auth, get_saved_portal_logins
+        from app.scheduler import DailyCloudScheduler
+
+        # 1. Observed CDN/Analytics/Guest false-positive cookies must NOT mark logged_in=True
+        d_fp = Path(self.tmp.name) / "d_fp"
+        p_fp = Path(self.tmp.name) / "p_fp"
+        d_fp.mkdir(parents=True, exist_ok=True)
+        p_fp.mkdir(parents=True, exist_ok=True)
+        (d_fp / "cloud_session.json").write_text(
+            json.dumps(
+                {
+                    "cookies": [
+                        {"domain": "www.nexthire.in", "name": "hcdn", "value": "1"},
+                        {"domain": "apna.co", "name": "GCLB", "value": "x"},
+                        {"domain": "platform.uplers.com", "name": "l", "value": "en"},
+                        {"domain": "platform.uplers.com", "name": "source", "value": "web"},
+                        {"domain": ".www.snaphunt.com", "name": "_cfuvid", "value": "abc"},
+                        {"domain": "www.foundit.in", "name": "uniqueUserId", "value": "u1"},
+                        {"domain": "www.hirist.com", "name": "filter", "value": "{}"},
+                        {"domain": ".wellfound.com", "name": "notice_behavior", "value": "implied"},
+                        {"domain": "www.instahyre.com", "name": "csrftoken", "value": "tok"},
+                        {"domain": ".naukrigulf.com", "name": "isJsLoggedIn", "value": "1"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        statuses = {s["key"]: s for s in get_saved_portal_logins(data_dir=d_fp, profile_dir=p_fp, db=self.db)}
+        for k in ("nexthire", "apna", "uplers", "snaphunt", "foundit", "hirist", "wellfound", "instahyre", "naukrigulf"):
+            self.assertFalse(statuses[k]["logged_in"], f"{k} must not false-positive")
+
+        # 2. Live DB verification overrides ambiguous session cookies (e.g. Shine guest sessionid)
+        (d_fp / "cloud_session.json").write_text(
+            json.dumps({"cookies": [{"domain": "www.shine.com", "name": "sessionid", "value": "guest"}]}),
+            encoding="utf-8",
+        )
+        self.db.set_portal_verification("shine", False, "Sign in / Login prompt visible")
+        shine_st = {s["key"]: s for s in get_saved_portal_logins(data_dir=d_fp, profile_dir=p_fp, db=self.db)}["shine"]
+        self.assertFalse(shine_st["logged_in"])
+        self.assertEqual(shine_st["verified_state"], "login_needed")
+
+        self.db.set_portal_verification("shine", True, "Shine dashboard confirmed live")
+        shine_live = {s["key"]: s for s in get_saved_portal_logins(data_dir=d_fp, profile_dir=p_fp, db=self.db)}["shine"]
+        self.assertTrue(shine_live["logged_in"])
+        self.assertEqual(shine_live["verified_state"], "verified")
+
+        # 3. _inspect_live_portal_auth distinguishes login redirect vs live dashboard
+        fake_page = MagicMock()
+        fake_page.url = "https://www.shine.com/myshine/mydashboard/"
+        fake_page.locator.return_value.first.inner_text.return_value = "My Shine Dashboard | Applied Jobs | Logout"
+        fake_page.locator.return_value.filter.return_value.first.count.return_value = 0
+        ok, reason = _inspect_live_portal_auth(fake_page, "shine")
+        self.assertTrue(ok, reason)
+
+        # 4. DailyCloudScheduler applies on verified logged-in portals (e.g. shine), not just Naukri
+        class SyncFakeWorker:
+            def get_status(self):
+                return {"state": "idle"}
+
+            def set_progress(self, *a, **kw):
+                pass
+
+            def should_stop(self):
+                return False
+
+            def submit(self, name, fn):
+                fn(MagicMock(), self)
+                return True
+
+        sched = DailyCloudScheduler(self.db, SyncFakeWorker())  # type: ignore[arg-type]
+        called_platforms: list[list[str]] = []
+
+        def fake_mp_batch(page, worker, db, platforms=None):
+            called_platforms.append(list(platforms or []))
+            return {"applied": 2, "by_platform": {"shine": 2}, "blocked_portals": []}
+
+        with (
+            patch("app.human_browser.DATA_DIR", d_fp),
+            patch("app.human_browser.BROWSER_PROFILE_DIR", p_fp),
+            patch("cloud_runner.fetch_public_matching_jobs", return_value=([], {})),
+            patch("cloud_runner.send_daily_summary_email", return_value=True),
+            patch("app.contact_harvester.harvest_public_web_contacts", return_value={"found_emails": 0, "found_phones": 0}),
+            patch("app.contact_harvester.harvest_via_google_browser", return_value={"found_emails": 0}),
+            patch("app.naukri_engine.refresh_naukri_profile", return_value={"ok": True}),
+            patch("app.naukri_engine.run_naukri_daily_batch", return_value={"applied": 1}),
+            patch("app.platforms_engine.search_all_platforms", return_value={"summary": {"shine": 5}}),
+            patch("app.platforms_engine.run_multiplatform_daily_batch", side_effect=fake_mp_batch),
+            patch("app.linkedin_engine.search_linkedin_hiring_posts", return_value={"found": 0}),
+            patch("app.linkedin_engine.search_linkedin_people", return_value={"found": 0}),
+            patch("app.linkedin_engine.run_linkedin_daily_batch", return_value={"sent": 0}),
+            patch("app.gmail_engine.queue_due_followups", return_value=0),
+        ):
+            res = sched.run_once_now()
+
+        self.assertEqual(called_platforms, [["shine"]])
+        self.assertEqual(res["portal_report"]["portal_applied"]["applied"], 3)
+        self.assertEqual(res["portal_report"]["portal_applied"]["by_platform"], {"naukri": 1, "shine": 2})
 
 
 if __name__ == "__main__":

@@ -566,6 +566,19 @@ def _try_answer_naukri_chatbot(
             q_candidates = [ln for ln in lines if ("?" in ln or ":" in ln or len(ln) > 12) and "thank you for showing interest" not in ln.lower()]
             q_text = q_candidates[-1] if q_candidates else lines[-1]
 
+        q_low = q_text.lower()
+        if any(
+            done_marker in q_low
+            for done_marker in (
+                "thank you for your responses",
+                "thank you for applying",
+                "thanks for applying",
+                "application submitted",
+                "response recorded",
+            )
+        ):
+            break
+
         answer = _resolve_chatbot_answer(q_text, profile)
         if not answer:
             unanswered_q = q_text

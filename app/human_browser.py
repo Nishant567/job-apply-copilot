@@ -36,33 +36,34 @@ HUMAN_GATE_MARKERS = (
 
 LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
     # Batch 1 (5 Core India + Social)
-    {"key": "naukri", "label": "Naukri.com", "login_url": "https://www.naukri.com/nlogin/login", "domains": ("naukri.com",), "auth_names": ("nauk_at", "NKWAP", "nauk_sid", "PHPSESSID"), "group": "batch1"},
-    {"key": "linkedin", "label": "LinkedIn", "login_url": "https://www.linkedin.com/login", "domains": ("linkedin.com",), "auth_names": ("li_at",), "group": "batch1"},
-    {"key": "hirist", "label": "Hirist.tech", "login_url": "https://www.hirist.tech/", "domains": ("hirist.tech", "hirist.com"), "auth_names": (), "group": "batch1"},
-    {"key": "instahyre", "label": "Instahyre", "login_url": "https://www.instahyre.com/login/", "domains": ("instahyre.com",), "auth_names": (), "group": "batch1"},
-    {"key": "cutshort", "label": "Cutshort", "login_url": "https://cutshort.io/", "domains": ("cutshort.io",), "auth_names": ("cutshort_authentication",), "group": "batch1"},
+    {"key": "naukri", "label": "Naukri.com", "login_url": "https://www.naukri.com/nlogin/login", "verify_url": "https://www.naukri.com/mnjuser/homepage", "domains": ("naukri.com",), "auth_names": ("nauk_at", "NKWAP", "nauk_sid"), "group": "batch1"},
+    {"key": "linkedin", "label": "LinkedIn", "login_url": "https://www.linkedin.com/login", "verify_url": "https://www.linkedin.com/feed/", "domains": ("linkedin.com",), "auth_names": ("li_at",), "group": "batch1"},
+    {"key": "hirist", "label": "Hirist.tech", "login_url": "https://www.hirist.tech/", "verify_url": "https://www.hirist.tech/my-jobs", "domains": ("hirist.tech", "hirist.com"), "auth_names": (), "group": "batch1"},
+    {"key": "instahyre", "label": "Instahyre", "login_url": "https://www.instahyre.com/login/", "verify_url": "https://www.instahyre.com/candidate/opportunities/", "domains": ("instahyre.com",), "auth_names": ("sessionid",), "group": "batch1"},
+    {"key": "cutshort", "label": "Cutshort", "login_url": "https://cutshort.io/", "verify_url": "https://cutshort.io/profile", "domains": ("cutshort.io",), "auth_names": ("cutshort_authentication",), "group": "batch1"},
     # Batch 2 (5 Top Indian Boards + NextHire)
-    {"key": "nexthire", "label": "NextHire", "login_url": "https://www.nexthire.in/", "domains": ("nexthire.in", "nexthire.co", "mynexthire.com"), "auth_names": (), "group": "batch2"},
-    {"key": "apna", "label": "Apna Jobs", "login_url": "https://apna.co/login", "domains": ("apna.co",), "auth_names": (), "group": "batch2"},
-    {"key": "glassdoor", "label": "Glassdoor India", "login_url": "https://www.glassdoor.co.in/profile/login_input.htm", "domains": ("glassdoor.co.in", "glassdoor.com"), "auth_names": (), "group": "batch2"},
-    {"key": "workindia", "label": "WorkIndia", "login_url": "https://www.workindia.in/login/", "domains": ("workindia.in",), "auth_names": (), "group": "batch2"},
-    {"key": "shine", "label": "Shine.com", "login_url": "https://www.shine.com/myshine/login/", "domains": ("shine.com",), "auth_names": (), "group": "batch2"},
+    {"key": "nexthire", "label": "NextHire", "login_url": "https://www.nexthire.in/", "verify_url": "https://www.nexthire.in/", "domains": ("nexthire.in", "nexthire.co", "mynexthire.com"), "auth_names": (), "group": "batch2"},
+    {"key": "apna", "label": "Apna Jobs", "login_url": "https://apna.co/login", "verify_url": "https://apna.co/", "domains": ("apna.co",), "auth_names": (), "group": "batch2"},
+    {"key": "glassdoor", "label": "Glassdoor India", "login_url": "https://www.glassdoor.co.in/profile/login_input.htm", "verify_url": "https://www.glassdoor.co.in/member/home/index.htm", "domains": ("glassdoor.co.in", "glassdoor.com"), "auth_names": (), "group": "batch2"},
+    {"key": "workindia", "label": "WorkIndia", "login_url": "https://www.workindia.in/login/", "verify_url": "https://www.workindia.in/", "domains": ("workindia.in",), "auth_names": (), "group": "batch2"},
+    {"key": "shine", "label": "Shine.com", "login_url": "https://www.shine.com/myshine/login/", "verify_url": "https://www.shine.com/myshine/mydashboard/", "domains": ("shine.com",), "auth_names": (), "group": "batch2"},
     # Batch 3 (5 Remote/Startup/IT Platforms)
-    {"key": "uplers", "label": "Uplers", "login_url": "https://platform.uplers.com/", "domains": ("uplers.com",), "auth_names": (), "group": "batch3"},
-    {"key": "snaphunt", "label": "Snaphunt", "login_url": "https://www.snaphunt.com/jobseeker", "domains": ("snaphunt.com",), "auth_names": (), "group": "batch3"},
-    {"key": "foundit", "label": "Foundit (Monster)", "login_url": "https://www.foundit.in/rio/login", "domains": ("foundit.in",), "auth_names": (), "group": "batch3"},
-    {"key": "timesjobs", "label": "TimesJobs", "login_url": "https://www.timesjobs.com/candidate/login.html", "domains": ("timesjobs.com",), "auth_names": (), "group": "batch3"},
-    {"key": "wellfound", "label": "Wellfound", "login_url": "https://wellfound.com/login", "domains": ("wellfound.com",), "auth_names": (), "group": "batch3"},
-    # Batch 4 (5 Global, Gulf & Instagram)
-    {"key": "indeed", "label": "Indeed India", "login_url": "https://secure.indeed.com/auth", "domains": ("indeed.com",), "auth_names": (), "group": "batch4"},
-    {"key": "weekday", "label": "Weekday", "login_url": "https://jobs.weekday.works/", "domains": ("weekday.works",), "auth_names": (), "group": "batch4"},
-    {"key": "naukrigulf", "label": "NaukriGulf", "login_url": "https://www.naukrigulf.com/jobseeker/login", "domains": ("naukrigulf.com",), "auth_names": ("isJsLoggedIn", "nauk_at", "NG_AT"), "group": "batch4"},
-    {"key": "gulftalent", "label": "GulfTalent", "login_url": "https://www.gulftalent.com/candidates/login", "domains": ("gulftalent.com",), "auth_names": (), "group": "batch4"},
-    {"key": "instagram", "label": "Instagram Jobs", "login_url": "https://www.instagram.com/accounts/login/", "domains": ("instagram.com",), "auth_names": ("sessionid", "ds_user_id"), "group": "batch4"},
+    {"key": "uplers", "label": "Uplers", "login_url": "https://platform.uplers.com/", "verify_url": "https://platform.uplers.com/", "domains": ("uplers.com",), "auth_names": (), "group": "batch3"},
+    {"key": "snaphunt", "label": "Snaphunt", "login_url": "https://www.snaphunt.com/jobseeker", "verify_url": "https://snaphunt.com/", "domains": ("snaphunt.com",), "auth_names": (), "group": "batch3"},
+    {"key": "foundit", "label": "Foundit (Monster)", "login_url": "https://www.foundit.in/rio/login", "verify_url": "https://www.foundit.in/seeker/dashboard", "domains": ("foundit.in",), "auth_names": (), "group": "batch3"},
+    {"key": "timesjobs", "label": "TimesJobs", "login_url": "https://www.timesjobs.com/candidate/login.html", "verify_url": "https://www.timesjobs.com/candidate/MyHome.html", "domains": ("timesjobs.com",), "auth_names": (), "group": "batch3"},
+    {"key": "wellfound", "label": "Wellfound", "login_url": "https://wellfound.com/login", "verify_url": "https://wellfound.com/jobs", "domains": ("wellfound.com",), "auth_names": (), "group": "batch3"},
+    # Batch 4 (6 Global, Gulf, Aggregator & Instagram)
+    {"key": "indeed", "label": "Indeed India", "login_url": "https://secure.indeed.com/auth", "verify_url": "https://in.indeed.com/", "domains": ("indeed.com",), "auth_names": (), "group": "batch4"},
+    {"key": "weekday", "label": "Weekday", "login_url": "https://jobs.weekday.works/", "verify_url": "https://jobs.weekday.works/", "domains": ("weekday.works",), "auth_names": (), "group": "batch4"},
+    {"key": "naukrigulf", "label": "NaukriGulf", "login_url": "https://www.naukrigulf.com/jobseeker/login", "verify_url": "https://www.naukrigulf.com/mnjuser/homepage", "domains": ("naukrigulf.com",), "auth_names": ("nauk_at", "NG_AT"), "group": "batch4"},
+    {"key": "gulftalent", "label": "GulfTalent", "login_url": "https://www.gulftalent.com/candidates/login", "verify_url": "https://www.gulftalent.com/candidates", "domains": ("gulftalent.com",), "auth_names": (), "group": "batch4"},
+    {"key": "instagram", "label": "Instagram Jobs", "login_url": "https://www.instagram.com/accounts/login/", "verify_url": "https://www.instagram.com/", "domains": ("instagram.com",), "auth_names": ("sessionid", "ds_user_id"), "group": "batch4"},
+    {"key": "jobrapido", "label": "JobRapido", "login_url": "https://in.jobrapido.com/login", "verify_url": "https://in.jobrapido.com/favouritejobs", "domains": ("jobrapido.com",), "auth_names": (), "group": "batch4"},
 ]
 
 _ANALYTICS_COOKIE_PREFIXES = (
-    "_ga", "_gid", "_gat", "_fb", "_gcl", "__utm", "cf_", "__cf", "awsalb", "_vwo", "wzrk",
+    "_ga", "_gid", "_gat", "_fb", "_gcl", "__utm", "cf_", "__cf", "_cfuvid", "awsalb", "_vwo", "wzrk",
     "amcv", "s_", "_hj", "ajs_", "optimizely", "didomi", "optanon", "cookieconsent", "_optional",
     "_cl", "ak_bmsc", "bm_", "_abck", "g_state", "__stripe", "intercom-", "csrf", "_csrf", "xsrf",
     "__gads", "__gpi", "__eoi", "__rtbh", "__hs", "hubspot", "_uet", "_rdt_", "_pin_", "_tt_",
@@ -74,12 +75,24 @@ _ANALYTICS_COOKIE_PREFIXES = (
     "li_theme", "timezone", "lang", "li_sugr", "lidc", "lms_", "sdui_", "aam_uuid", "bcookie",
     "dfpfpt", "fptctx", "analyticssync", "usermatch", "_guid", "rt", "phpsessid",
     "next_locale", "device_id", "guest_", "visitor_", "anonymous", "csrftoken",
+    "_cs_", "cto_", "mboost", "countryc", "countryn", "aka_location",
 )
+_NON_AUTH_EXACT_NAMES = {
+    "l", "source", "hcdn", "gclb", "j", "ps", "test", "lang", "uniqueuserid", "msuid",
+    "uuidab", "reghash", "city", "state", "clientid", "appversion", "puppeteer", "resmanexp",
+    "expreco", "topempexp", "filter", "filtercat", "proxy_sessionid", "tawkconnectiontime",
+    "notice_behavior", "cssid", "cs_fe_uuid", "isjsloggedin", "howtort", "__obref",
+}
 _FALSE_FLAG_VALUES = {"0", "false", "null", "undefined", "guest", "no"}
 
 
-def _read_cookie_pairs(data_dir: Path = DATA_DIR, profile_dir: Path = BROWSER_PROFILE_DIR) -> list[tuple[str, str]]:
+def _read_cookie_pairs(
+    data_dir: Path | None = None,
+    profile_dir: Path | None = None,
+) -> list[tuple[str, str]]:
     """Read valid non-expired (domain, cookie_name) pairs from saved storage_state or Chromium cookie DB."""
+    data_dir = data_dir or DATA_DIR
+    profile_dir = profile_dir or BROWSER_PROFILE_DIR
     pairs: list[tuple[str, str]] = []
     now_epoch = time.time()
     state_file = data_dir / "cloud_session.json"
@@ -133,9 +146,20 @@ def _read_cookie_pairs(data_dir: Path = DATA_DIR, profile_dir: Path = BROWSER_PR
     return pairs
 
 
-def get_saved_portal_logins(data_dir: Path = DATA_DIR, profile_dir: Path = BROWSER_PROFILE_DIR) -> list[dict[str, Any]]:
-    """Return login/session status for all 18 job portals & social platforms."""
+def get_saved_portal_logins(
+    data_dir: Path | None = None,
+    profile_dir: Path | None = None,
+    db: Any | None = None,
+) -> list[dict[str, Any]]:
+    """Return login/session status for all job portals, preferring live DOM verification over cookies."""
     pairs = _read_cookie_pairs(data_dir=data_dir, profile_dir=profile_dir)
+    verifications: dict[str, dict[str, Any]] = {}
+    if db is not None and hasattr(db, "get_portal_verifications"):
+        try:
+            verifications = db.get_portal_verifications()
+        except Exception:
+            verifications = {}
+
     statuses: list[dict[str, Any]] = []
     for target in LOGIN_PORTAL_TARGETS:
         domains = target["domains"]
@@ -146,12 +170,32 @@ def get_saved_portal_logins(data_dir: Path = DATA_DIR, profile_dir: Path = BROWS
             if any(dom == d or dom.endswith(f".{d}") for d in domains)
         ]
         non_analytics = [
-            name for name in matching if not name.lower().startswith(_ANALYTICS_COOKIE_PREFIXES)
+            name
+            for name in matching
+            if not name.lower().startswith(_ANALYTICS_COOKIE_PREFIXES)
+            and name.lower() not in _NON_AUTH_EXACT_NAMES
         ]
         if auth_names:
-            logged_in = any(name.lower() in auth_names for name in matching)
+            cookie_logged_in = any(name.lower() in auth_names for name in matching)
         else:
-            logged_in = len(non_analytics) >= 1
+            cookie_logged_in = len(non_analytics) >= 1
+
+        ver = verifications.get(target["key"])
+        if ver is not None:
+            logged_in = bool(ver["verified"])
+            verified_state = "verified" if logged_in else "login_needed"
+            verify_reason = ver.get("reason") or ("Live login confirmed" if logged_in else "Login required")
+            checked_at = ver.get("checked_at") or ""
+        else:
+            logged_in = cookie_logged_in
+            verified_state = "cookie_only" if cookie_logged_in else "login_needed"
+            verify_reason = (
+                "Cookie present — run Verify Real Logins to confirm live session"
+                if cookie_logged_in
+                else "No active login cookie found"
+            )
+            checked_at = ""
+
         statuses.append(
             {
                 "key": target["key"],
@@ -159,10 +203,146 @@ def get_saved_portal_logins(data_dir: Path = DATA_DIR, profile_dir: Path = BROWS
                 "login_url": target["login_url"],
                 "group": target["group"],
                 "logged_in": logged_in,
+                "cookie_logged_in": cookie_logged_in,
+                "verified": ver["verified"] if ver is not None else None,
+                "verified_state": verified_state,
+                "verify_reason": verify_reason,
+                "checked_at": checked_at,
                 "cookie_count": len(matching),
             }
         )
     return statuses
+
+
+def _inspect_live_portal_auth(page: Page, portal_key: str) -> tuple[bool, str]:
+    """Determine strictly from live DOM/URL whether the user is genuinely logged into a portal."""
+    gate = detect_human_gate(page)
+    if gate:
+        return False, gate
+    wall = is_login_wall(page)
+    if wall:
+        return False, wall
+
+    url = (page.url or "").lower()
+    if any(tok in url for tok in ("/login", "/signin", "/signup", "/register", "/auth", "accounts/login")):
+        return False, "Redirected to Login page."
+
+    try:
+        snippet = (page.locator("body").inner_text(timeout=2000) or "")[:4500].lower()
+    except Exception:
+        snippet = ""
+
+    if not snippet.strip():
+        return False, "Empty or blocked page response."
+
+    positive_markers = (
+        "logout",
+        "log out",
+        "sign out",
+        "my profile",
+        "view profile",
+        "update profile",
+        "my shine",
+        "my dashboard",
+        "applied jobs",
+        "my applications",
+        "saved jobs",
+        "complete your profile",
+        "account settings",
+        "nishant",
+    )
+    negative_markers = (
+        "candidate login",
+        "jobseeker login",
+        "sign in to",
+        "log in to",
+        "login / register",
+        "register now",
+        "already registered?",
+        "new to ",
+        "continue with google",
+        "sign in with google",
+        "create account",
+        "enter your active email id",
+    )
+
+    has_positive = any(m in snippet for m in positive_markers)
+    has_negative = any(m in snippet for m in negative_markers)
+
+    # Also check visible nav Sign-in / Login CTA buttons when no logout marker is present
+    has_signin_cta = False
+    if not has_positive:
+        try:
+            cta = page.locator(
+                "a:visible, button:visible"
+            ).filter(has_text=re.compile(r"^(sign\s?in|log\s?in|login|candidate login|register)$", re.I)).first
+            if cta.count() > 0 and cta.is_visible(timeout=500):
+                has_signin_cta = True
+        except Exception:
+            pass
+
+    if portal_key == "linkedin" and "/feed" in url and "authwall" not in url and not has_signin_cta:
+        return True, "LinkedIn feed confirmed live."
+    if portal_key == "naukri" and "mnjuser/homepage" in url and not has_signin_cta:
+        return True, "Naukri candidate homepage confirmed live."
+    if portal_key == "shine" and "myshine/mydashboard" in url and not has_negative and not has_signin_cta:
+        return True, "Shine dashboard confirmed live."
+
+    if has_positive and not has_negative:
+        return True, "Live authenticated session confirmed."
+    if has_signin_cta or has_negative:
+        return False, "Login / Sign-in prompt visible — not logged in."
+    if has_positive:
+        return True, "Account profile cues visible."
+    return False, "No logged-in profile/logout indicator found."
+
+
+def verify_portal_logins(
+    page: Page,
+    worker: "BrowserWorker",
+    db: Any,
+    portal_keys: list[str] | None = None,
+) -> dict[str, Any]:
+    """Visit each portal cleanly and record true live login status (not just cookies)."""
+    target_map = {t["key"]: t for t in LOGIN_PORTAL_TARGETS}
+    keys = [k for k in (portal_keys or [t["key"] for t in LOGIN_PORTAL_TARGETS]) if k in target_map]
+    results: dict[str, dict[str, Any]] = {}
+
+    for idx, key in enumerate(keys, start=1):
+        if worker.should_stop():
+            break
+        spec = target_map[key]
+        label = spec["label"]
+        verify_url = spec.get("verify_url") or spec["login_url"]
+        worker.set_progress(idx - 1, len(keys), f"Verifying live login on {label}...")
+        verified = False
+        reason = "Verification failed"
+        try:
+            page.goto(verify_url, wait_until="domcontentloaded", timeout=22000)
+            human_delay(1.3, 2.2)
+            verified, reason = _inspect_live_portal_auth(page, key)
+        except Exception as exc:
+            verified = False
+            reason = f"Load timeout/error: {str(exc).splitlines()[0][:100]}"
+
+        if db is not None and hasattr(db, "set_portal_verification"):
+            db.set_portal_verification(key, verified, reason)
+        results[key] = {"label": label, "verified": verified, "reason": reason}
+        worker.set_progress(idx, len(keys), f"Checked {label}: {'Logged in' if verified else 'Login needed'}")
+
+    verified_count = sum(1 for r in results.values() if r["verified"])
+    if db is not None and hasattr(db, "log_activity"):
+        db.log_activity(
+            "login_check",
+            "Verified real portal logins",
+            "success",
+            f"{verified_count}/{len(results)} logged in",
+        )
+    return {
+        "checked": len(results),
+        "verified_count": verified_count,
+        "results": results,
+    }
 
 
 def human_delay(min_s: float = 1.2, max_s: float = 3.2) -> None:

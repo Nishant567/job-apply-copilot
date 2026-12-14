@@ -235,6 +235,17 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         location_selector="span[class*='location'], p[class*='location']",
         apply_selector="button:has-text('Apply'), a:has-text('Apply')",
     ),
+    "jobrapido": PlatformSpec(
+        key="jobrapido",
+        label="JobRapido",
+        base_url="https://in.jobrapido.com",
+        login_url="https://in.jobrapido.com/login",
+        card_selector=".result-item, div.result-item.js-result-item",
+        title_selector="h3.result-item__title, a.result-item__link",
+        company_selector=".result-item__company-label, .result-item__company",
+        location_selector=".result-item__location-label, .result-item__location",
+        apply_selector="a.result-item__link, .result-item__cta button.jr-button--rounded, button:has-text('Apply'), a:has-text('Apply')",
+    ),
 }
 
 
@@ -295,6 +306,7 @@ def build_platform_search_url(platform_key: str, profile: dict[str, Any]) -> str
         "gulftalent": f"https://www.gulftalent.com/jobs/search?pos_ref={quote_plus(primary_query)}",
         "uplers": f"https://platform.uplers.com/jobs?search={quote_plus(primary_query)}",
         "snaphunt": f"https://snaphunt.com/jobs?keyword={quote_plus(primary_query)}&location={quote_plus(loc)}",
+        "jobrapido": f"https://in.jobrapido.com/?w={quote_plus(primary_query)}&l={quote_plus(loc)}&sortby=publish_date",
     }
     if platform_key not in url_map:
         raise ValueError(f"Unsupported platform: {platform_key}")
@@ -342,17 +354,26 @@ def search_platform_jobs(
     human_scroll(page, steps=3)
     cards = page.locator(spec.card_selector)
     raw_count = cards.count()
-    if raw_count == 0 and platform_key in ("cutshort", "shine"):
-        fallback_url = (
-            "https://cutshort.io/jobs/dotnet-jobs"
-            if platform_key == "cutshort"
-            else "https://www.shine.com/job-search/dotnet-developer-jobs"
-        )
+    if raw_count == 0 and platform_key in ("cutshort", "shine", "jobrapido"):
+        fallback_map = {
+            "cutshort": "https://cutshort.io/jobs/dotnet-jobs",
+            "shine": "https://www.shine.com/job-search/dotnet-developer-jobs",
+            "jobrapido": "https://in.jobrapido.com/?w=dotnet+developer&l=india&sortby=publish_date",
+        }
+        fallback_url = fallback_map[platform_key]
         if fallback_url != url:
             try:
                 page.goto(fallback_url, wait_until="domcontentloaded", timeout=20000)
                 human_delay(1.8, 3.0)
                 human_scroll(page, steps=2)
+                cards = page.locator(spec.card_selector)
+                raw_count = cards.count()
+            except Exception:
+                pass
+        if raw_count == 0 and platform_key == "jobrapido":
+            try:
+                page.goto("https://in.jobrapido.com/?w=software+developer&l=india", wait_until="domcontentloaded", timeout=20000)
+                human_delay(1.8, 3.0)
                 cards = page.locator(spec.card_selector)
                 raw_count = cards.count()
             except Exception:
@@ -370,6 +391,10 @@ def search_platform_jobs(
             title_loc = card.locator(spec.title_selector).first
             title = (title_loc.inner_text(timeout=1200) or "").strip()
             href = (title_loc.get_attribute("href") or "").strip()
+            if not href:
+                link_loc = card.locator("a.result-item__link, a[href]").first
+                if link_loc.count() > 0:
+                    href = (link_loc.get_attribute("href") or "").strip()
             if href and not href.startswith("http"):
                 href = urljoin(spec.base_url, href)
         except Exception:
@@ -530,7 +555,7 @@ def search_all_platforms(
     default_order = [
         "naukri", "nexthire", "hirist", "apna", "glassdoor", "workindia", "shine",
         "instahyre", "cutshort", "uplers", "snaphunt", "foundit", "timesjobs",
-        "naukrigulf", "gulftalent", "wellfound", "weekday", "indeed",
+        "naukrigulf", "gulftalent", "wellfound", "weekday", "indeed", "jobrapido",
     ]
     targets = platforms or [k for k in default_order if k in PLATFORM_DAILY_LIMITS]
     summary: dict[str, int] = {}
@@ -606,12 +631,14 @@ def apply_platform_job(
 
     login_err = is_login_wall(page)
     if login_err:
+        db.set_portal_verification(source, False, login_err)
         db.log_activity("session_alert", f"{portal_label} login required", "warn", login_err)
         db.update_job_status(job_id, "needs_human", login_err)
         if not worker.wait_for_human(f"{portal_label}: {login_err} Sign in in browser, then click Resume."):
             return {"ok": False, "login_required": True, "stopped": bool(worker.should_stop())}
 
     if _is_portal_apply_confirmed(page):
+        db.set_portal_verification(source, True, f"Verified active session on {portal_label}")
         db.update_job_status(job_id, "applied", f"Already applied on {portal_label}")
         return {"ok": True, "status": "applied", "note": "Already applied"}
 
@@ -679,6 +706,8 @@ def apply_platform_job(
     post_gate = detect_human_gate(target_page)
     if post_login or post_gate:
         reason = post_login or post_gate or "Verification required"
+        if post_login:
+            db.set_portal_verification(source, False, reason)
         db.log_activity("session_alert", f"{portal_label} blocked apply", "warn", reason)
         db.update_job_status(job_id, "needs_human", reason)
         if not worker.wait_for_human(f"{portal_label} paused: {reason} Please complete it in browser, then click Resume."):
@@ -686,6 +715,7 @@ def apply_platform_job(
 
     # 2. Check inline/modal confirmation (e.g., 1-click Apply when logged in)
     if _is_portal_apply_confirmed(target_page):
+        db.set_portal_verification(source, True, f"Verified active session on {portal_label}")
         db.update_job_status(job_id, "applied", f"Applied cleanly on {portal_label}")
         db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
         return {"ok": True, "status": "applied"}
@@ -693,6 +723,7 @@ def apply_platform_job(
     # 3. Handle quick chatbot/form if modal or external ATS opened
     _, unanswered_q = _try_answer_naukri_chatbot(target_page, profile, db=db, job=job)
     if _is_portal_apply_confirmed(target_page):
+        db.set_portal_verification(source, True, f"Verified active session on {portal_label}")
         db.update_job_status(job_id, "applied", f"Applied via {portal_label} after Q&A")
         db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
         return {"ok": True, "status": "applied"}

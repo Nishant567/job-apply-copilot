@@ -68,6 +68,7 @@ def _ensure_linkedin_session(
     human_delay(2.5, 4.5)
     if _is_linkedin_logged_out(page) or detect_human_gate(page):
         if db is not None:
+            db.set_portal_verification("linkedin", False, "LinkedIn session expired or verification required")
             db.log_activity(
                 "session_alert",
                 "LinkedIn session expired or verification required",
@@ -80,6 +81,8 @@ def _ensure_linkedin_session(
             return False
         page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
         human_delay(2.5, 4.0)
+    if db is not None and not _is_linkedin_logged_out(page):
+        db.set_portal_verification("linkedin", True, "LinkedIn authenticated session confirmed")
     return True
 
 

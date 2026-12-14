@@ -39,11 +39,13 @@ class DailyCloudScheduler:
     def run_once_now(self) -> dict[str, Any]:
         """Execute one full cloud cycle safely without ever hanging on interactive human prompts."""
         from cloud_runner import fetch_public_matching_jobs, send_daily_summary_email
+        from app.config import PLATFORM_DAILY_LIMITS
         from app.contact_harvester import harvest_public_web_contacts, harvest_via_google_browser
         from app.gmail_engine import compute_human_email_delay, dispatch_single_email, queue_due_followups
+        from app.human_browser import get_saved_portal_logins
         from app.linkedin_engine import run_linkedin_daily_batch, search_linkedin_hiring_posts, search_linkedin_people
         from app.naukri_engine import refresh_naukri_profile, run_naukri_daily_batch
-        from app.platforms_engine import search_all_platforms
+        from app.platforms_engine import run_multiplatform_daily_batch, search_all_platforms
 
         today_ist = datetime.now(IST).strftime("%Y-%m-%d")
         profile = self.db.get_profile()
@@ -55,10 +57,7 @@ class DailyCloudScheduler:
 
         portal_report: dict[str, Any] = {"ran": False, "reason": "Browser task busy or skipped"}
         done_evt = threading.Event()
-        all_portals = [
-            "naukri", "hirist", "apna", "glassdoor", "shine",
-            "instahyre", "cutshort", "foundit", "timesjobs", "naukrigulf",
-        ]
+        all_portals = list(PLATFORM_DAILY_LIMITS.keys())
 
         class _UnattendedWorkerProxy:
             """Forwards progress/stop checks to BrowserWorker without blocking unattended cloud runs."""
@@ -91,6 +90,20 @@ class DailyCloudScheduler:
                     max_per_platform=8,
                 )
                 n_app = run_naukri_daily_batch(page, proxy, self.db)  # type: ignore[arg-type]
+                active_portals = [
+                    s["key"]
+                    for s in get_saved_portal_logins(db=self.db)
+                    if s.get("logged_in")
+                    and s["key"] in PLATFORM_DAILY_LIMITS
+                    and s["key"] != "naukri"
+                ]
+                mp_app = (
+                    run_multiplatform_daily_batch(page, proxy, self.db, platforms=active_portals)  # type: ignore[arg-type]
+                    if active_portals
+                    else {"applied": 0, "by_platform": {}, "blocked_portals": []}
+                )
+                naukri_cnt = int(n_app.get("applied") or 0)
+                by_platform = {"naukri": naukri_cnt, **(mp_app.get("by_platform") or {})}
                 g_harv = harvest_via_google_browser(page, proxy, self.db, max_per_source=5)  # type: ignore[arg-type]
                 l_posts = search_linkedin_hiring_posts(page, proxy, self.db, max_posts=10)  # type: ignore[arg-type]
                 search_linkedin_people(page, proxy, self.db, max_people=7)  # type: ignore[arg-type]
@@ -99,7 +112,11 @@ class DailyCloudScheduler:
                     "ran": True,
                     "naukri_refreshed": bool(ref_res.get("ok")),
                     "portals": p_sum,
-                    "portal_applied": {"applied": int(n_app.get("applied") or 0)},
+                    "portal_applied": {
+                        "applied": naukri_cnt + int(mp_app.get("applied") or 0),
+                        "by_platform": by_platform,
+                        "blocked_portals": mp_app.get("blocked_portals") or [],
+                    },
                     "google_harvest": g_harv.get("found_emails", 0),
                     "linkedin_posts": l_posts,
                     "linkedin_sent": int(l_sent.get("sent") or 0),

@@ -135,6 +135,14 @@ CREATE TABLE IF NOT EXISTS missing_questions (
     resolved INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
+
+CREATE TABLE IF NOT EXISTS portal_verifications (
+    portal_key TEXT PRIMARY KEY,
+    verified INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL DEFAULT '',
+    account_hint TEXT NOT NULL DEFAULT '',
+    checked_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
 """
 
 
@@ -676,3 +684,42 @@ class Database:
                 "UPDATE missing_questions SET resolved = 1, suggested_answer = ? WHERE id = ?",
                 (suggested_answer.strip(), qid),
             )
+
+    def set_portal_verification(
+        self,
+        portal_key: str,
+        verified: bool,
+        reason: str = "",
+        account_hint: str = "",
+    ) -> None:
+        """Persist live DOM login verification result for a job portal."""
+        key = (portal_key or "").strip().lower()
+        if not key:
+            return
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO portal_verifications (portal_key, verified, reason, account_hint, checked_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(portal_key) DO UPDATE SET
+                    verified = excluded.verified,
+                    reason = excluded.reason,
+                    account_hint = CASE WHEN excluded.account_hint != '' THEN excluded.account_hint ELSE portal_verifications.account_hint END,
+                    checked_at = excluded.checked_at
+                """,
+                (key, 1 if verified else 0, (reason or "")[:240], (account_hint or "")[:120], now_local_str()),
+            )
+
+    def get_portal_verifications(self) -> dict[str, dict[str, Any]]:
+        """Return saved live portal login verification states keyed by portal_key."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM portal_verifications").fetchall()
+            return {
+                str(r["portal_key"]): {
+                    "verified": bool(r["verified"]),
+                    "reason": str(r["reason"] or ""),
+                    "account_hint": str(r["account_hint"] or ""),
+                    "checked_at": str(r["checked_at"] or ""),
+                }
+                for r in rows
+            }

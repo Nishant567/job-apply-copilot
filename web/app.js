@@ -358,8 +358,11 @@ function renderLoginHub() {
   if (!grid) return;
   const list = state.loginStatuses || [];
   const savedCount = list.filter((x) => x.logged_in).length;
+  const verifiedCount = list.filter((x) => x.verified === true).length;
   if (summary) {
-    summary.textContent = `${savedCount} / ${list.length || 20} Saved`;
+    summary.textContent = verifiedCount > 0
+      ? `${verifiedCount} Verified / ${savedCount} Active of ${list.length || 21}`
+      : `${savedCount} / ${list.length || 21} Active`;
   }
   if (!list.length) {
     grid.innerHTML = `<span class="muted">Loading login statuses...</span>`;
@@ -367,11 +370,15 @@ function renderLoginHub() {
   }
   grid.innerHTML = list
     .map((item) => {
-      const badge = item.logged_in
-        ? `<span class="badge badge-success">Saved</span>`
-        : `<span class="badge badge-warn">Login Needed</span>`;
+      let badge = `<span class="badge badge-warn">Login Needed</span>`;
+      if (item.verified === true) {
+        badge = `<span class="badge badge-success">Verified Live</span>`;
+      } else if (item.logged_in) {
+        badge = `<span class="badge badge-accent">Cookie Only</span>`;
+      }
       const btnLabel = item.logged_in ? "Re-Login" : "Log In";
-      return `<div class="login-tile">
+      const reasonAttr = item.verify_reason ? ` title="${escapeHtml(item.verify_reason)}"` : "";
+      return `<div class="login-tile"${reasonAttr}>
         <div class="login-tile-meta">
           <span class="login-tile-title">${escapeHtml(item.label)}</span>
           <div>${badge}</div>
@@ -639,7 +646,7 @@ function setupActions() {
     try {
       const platform = document.getElementById("portal-select").value || "all";
       await apiPost("/api/portals/search", { platform, max_jobs: 12 });
-      showToast(`Searching ${platform === "all" ? "all 18 job portals" : platform}...`);
+      showToast(`Searching ${platform === "all" ? "all 19 job portals" : platform}...`);
       await refreshAll();
     } catch (err) {
       showToast(err.message);
@@ -652,6 +659,16 @@ function setupActions() {
       const payload = platform === "all" ? {} : { platforms: [platform] };
       await apiPost("/api/portals/apply", payload);
       showToast("Applying to high-match jobs across selected portal(s)...");
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-verify-logins")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/browser/verify-logins", {});
+      showToast("Checking real live logins across all 21 portals (not just cookies)...");
       await refreshAll();
     } catch (err) {
       showToast(err.message);
@@ -701,7 +718,7 @@ function setupActions() {
   document.getElementById("btn-login-batch4")?.addEventListener("click", async () => {
     try {
       await apiPost("/api/browser/login", { platform: "batch4" });
-      showToast("Opening Batch 4 (Indeed, Weekday, NaukriGulf, GulfTalent, Instagram) for login...");
+      showToast("Opening Batch 4 (Indeed, Weekday, NaukriGulf, GulfTalent, Instagram, JobRapido) for login...");
       await refreshAll();
     } catch (err) {
       showToast(err.message);

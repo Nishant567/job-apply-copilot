@@ -252,6 +252,8 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
     try:
         from playwright.sync_api import sync_playwright
         from playwright_stealth import Stealth
+        from app.config import PLATFORM_DAILY_LIMITS
+        from app.human_browser import get_saved_portal_logins
         from app.linkedin_engine import (
             run_linkedin_daily_batch,
             search_linkedin_hiring_posts,
@@ -280,18 +282,24 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
             Stealth().apply_stealth_sync(context)
             page = context.new_page()
 
+            search_portals = list(PLATFORM_DAILY_LIMITS.keys())
             portal_summary = search_all_platforms(
                 page,
                 adapter,  # type: ignore[arg-type]
                 db,
-                platforms=["naukri", "indeed", "workindia", "hirist", "shine", "foundit", "naukrigulf"],
+                platforms=search_portals,
                 max_per_platform=8,
             )
+            logged_in_apply_portals = [
+                s["key"]
+                for s in get_saved_portal_logins(db=db)
+                if s.get("logged_in") and s["key"] in PLATFORM_DAILY_LIMITS
+            ] or ["naukri", "shine", "cutshort", "hirist", "foundit", "naukrigulf"]
             portal_applied = run_multiplatform_daily_batch(
                 page,
                 adapter,  # type: ignore[arg-type]
                 db,
-                platforms=["naukri", "indeed", "workindia", "hirist", "shine", "foundit", "naukrigulf"],
+                platforms=logged_in_apply_portals,
             )
             linkedin_posts = search_linkedin_hiring_posts(page, adapter, db, max_posts=10)  # type: ignore[arg-type]
             search_linkedin_people(page, adapter, db, max_people=7)  # type: ignore[arg-type]
@@ -352,7 +360,11 @@ def send_daily_summary_email(
         if psummary:
             lines.append("- Portal Scan Results: " + ", ".join(f"{k}: {v}" for k, v in psummary.items()))
         papplied = portal_report.get("portal_applied") or {}
-        lines.append(f"- Portal Applications Submitted in Cloud: {papplied.get('applied', 0)}")
+        by_plat = ", ".join(f"{k}: {v}" for k, v in (papplied.get("by_platform") or {}).items() if v)
+        lines.append(
+            f"- Portal Applications Submitted in Cloud: {papplied.get('applied', 0)}"
+            + (f" ({by_plat})" if by_plat else "")
+        )
 
     lines.append("")
     if high_matches:

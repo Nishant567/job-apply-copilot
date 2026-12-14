@@ -83,7 +83,8 @@ class UiE2ETests(unittest.TestCase):
                     # Switch to Profile & Resume tab and test Login Hub + validation + saving
                     page.click("#tab-profile")
                     self.assertTrue(page.is_visible("#login-hub-grid"))
-                    self.assertEqual(page.locator("[data-login-portal]").count(), 20)
+                    self.assertTrue(page.is_visible("#btn-verify-logins"))
+                    self.assertEqual(page.locator("[data-login-portal]").count(), 21)
                     page.click("#form-profile button[type='submit']")
                     self.assertEqual(page.get_attribute("#pf-full-name", "aria-invalid"), "true")
 

@@ -37,6 +37,7 @@ PLATFORM_DAILY_LIMITS: dict[str, int] = {
     "weekday": 6,
     "naukrigulf": 6,
     "gulftalent": 6,
+    "jobrapido": 8,
 }
 
 # Human-like delay ranges (seconds)

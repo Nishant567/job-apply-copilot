@@ -30,6 +30,7 @@ from .human_browser import (
     BrowserWorker,
     get_saved_portal_logins,
     human_delay,
+    verify_portal_logins,
 )
 from .linkedin_engine import (
     run_linkedin_daily_batch,
@@ -175,7 +176,7 @@ def create_handler(state: AppState):
                         "is_cloud_container": bool(os.environ.get("DISPLAY") and os.environ.get("ENABLE_CLOUD_SCHEDULER")),
                         "email_batch": dict(state.email_batch_status),
                         "gmail_cli_available": check_gmail_cli_available(),
-                        "login_statuses": get_saved_portal_logins(),
+                        "login_statuses": get_saved_portal_logins(db=state.db),
                         "jobs": state.db.list_jobs(limit=120),
                         "emails": state.db.list_emails(limit=120),
                         "linkedin_contacts": state.db.list_linkedin_contacts(limit=120),
@@ -194,7 +195,7 @@ def create_handler(state: AppState):
                         "usage": state.db.get_daily_usage(),
                         "worker": state.worker.get_status(),
                         "email_batch": dict(state.email_batch_status),
-                        "login_statuses": get_saved_portal_logins(),
+                        "login_statuses": get_saved_portal_logins(db=state.db),
                         "missing_questions_count": len(state.db.list_missing_questions(unresolved_only=True, limit=40)),
                     }
                 )
@@ -261,7 +262,7 @@ def create_handler(state: AppState):
                 elif platform in ("batch2", "batch3", "batch4"):
                     chosen = [t for t in LOGIN_PORTAL_TARGETS if t["group"] == platform]
                 elif platform in ("missing", "unlogged"):
-                    unlogged_keys = {s["key"] for s in get_saved_portal_logins() if not s.get("logged_in")}
+                    unlogged_keys = {s["key"] for s in get_saved_portal_logins(db=state.db) if not s.get("logged_in")}
                     chosen = [t for t in LOGIN_PORTAL_TARGETS if t["key"] in unlogged_keys][:5] or [
                         t for t in LOGIN_PORTAL_TARGETS if t["group"] == "batch1"
                     ]
@@ -301,18 +302,37 @@ def create_handler(state: AppState):
                     except Exception:
                         pass
 
-                    worker.wait_for_human(
+                    proceeded = worker.wait_for_human(
                         f"Opened {labels} in Chrome. Log in to those portals (1-time setup — stays saved!), then click Resume."
                     )
                     try:
                         page.context.storage_state(path=str(DATA_DIR / "cloud_session.json"))
                     except Exception:
                         pass
-                    return {"ready": True, "opened": [t["key"] for t in chosen]}
+                    verify_res = None
+                    if proceeded and not worker.should_stop():
+                        verify_res = verify_portal_logins(
+                            page,
+                            worker,
+                            state.db,
+                            portal_keys=[t["key"] for t in chosen],
+                        )
+                    return {"ready": True, "opened": [t["key"] for t in chosen], "verified": verify_res}
 
                 accepted = state.worker.submit("Account Login Session", _open_login_tabs)
                 if not accepted:
                     return self._send_json({"ok": False, "error": "Another browser task is already active. Click Resume or Stop at the top first."}, HTTPStatus.CONFLICT)
+                return self._send_json({"ok": True})
+
+            if path == "/api/browser/verify-logins":
+                raw_platforms = data.get("platforms")
+                keys = [str(p).strip().lower() for p in raw_platforms] if isinstance(raw_platforms, list) and raw_platforms else None
+                accepted = state.worker.submit(
+                    "Verify Real Portal Logins",
+                    lambda page, worker: verify_portal_logins(page, worker, state.db, portal_keys=keys),
+                )
+                if not accepted:
+                    return self._send_json({"ok": False, "error": "Another browser task is already active."}, HTTPStatus.CONFLICT)
                 return self._send_json({"ok": True})
 
             if path == "/api/cloud/export-session":
@@ -328,7 +348,7 @@ def create_handler(state: AppState):
                     return self._send_json({"ok": False, "error": "Please paste your CLOUD_SESSION_B64 text."}, HTTPStatus.BAD_REQUEST)
                 try:
                     imported = state.worker.import_storage_state_b64(b64)
-                    return self._send_json({"ok": True, "imported_cookies": imported, "login_statuses": get_saved_portal_logins()})
+                    return self._send_json({"ok": True, "imported_cookies": imported, "login_statuses": get_saved_portal_logins(db=state.db)})
                 except Exception as exc:
                     return self._send_json({"ok": False, "error": f"Invalid session data: {exc}"}, HTTPStatus.BAD_REQUEST)
 
