@@ -526,7 +526,7 @@ function renderLoginHub() {
       const modeMap = {
         direct_apply: "Auto-Apply",
         discovery_only: "Discovery Only",
-        captcha_gated: "CAPTCHA Check",
+        captcha_gated: "Manual Check",
       };
       const modeLabel = modeMap[item.mode] || "Auto-Apply";
       const btnLabel = item.logged_in ? "Re-Login" : "Log In";
