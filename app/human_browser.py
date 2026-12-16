@@ -353,6 +353,109 @@ def verify_portal_logins(
     }
 
 
+def has_google_account_session(
+    data_dir: Path | None = None,
+    profile_dir: Path | None = None,
+) -> bool:
+    """Return True if an authenticated Google Account cookie exists in the saved Playwright profile."""
+    auth_names = {"sid", "hsid", "ssid", "lsid", "__secure-1psid", "__secure-3psid"}
+    for dom, name in _read_cookie_pairs(data_dir=data_dir, profile_dir=profile_dir):
+        if (dom == "google.com" or dom.endswith(".google.com")) and name.lower() in auth_names:
+            return True
+    return False
+
+
+def prefill_login_email(page: Page, email: str) -> bool:
+    """Safely pre-fill an empty visible email/username input on a login page without submitting."""
+    clean_email = (email or "").strip()
+    if not clean_email:
+        return False
+    selectors = (
+        "input[type='email']:visible",
+        "input[autocomplete='username']:visible",
+        "input[name*='email' i]:visible",
+        "input[id*='email' i]:visible",
+        "input[placeholder*='email' i]:visible",
+    )
+    for sel in selectors:
+        try:
+            inp = page.locator(sel).first
+            if inp.count() > 0 and inp.is_visible(timeout=400):
+                current = (inp.input_value(timeout=400) or "").strip()
+                if not current:
+                    inp.fill(clean_email, timeout=1500)
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def run_portal_login_session(
+    page: Page,
+    worker: "BrowserWorker",
+    db: Any,
+    chosen: list[dict[str, Any]],
+    user_email: str = "",
+) -> dict[str, Any]:
+    """Open chosen portal login tabs (plus Google SSO if needed), pre-fill email, wait, and verify live."""
+    tab_items: list[tuple[str, str]] = [(t["label"], t["login_url"]) for t in chosen]
+    include_google = len(tab_items) > 1 and not has_google_account_session()
+    if include_google:
+        tab_items = [("Google Account", "https://accounts.google.com/")] + tab_items
+
+    labels = ", ".join(lbl for lbl, _ in tab_items)
+    worker.set_progress(0, len(tab_items), f"Opening login tab(s): {labels}...")
+    last_focus_page = page
+    try:
+        page.goto(tab_items[-1][1], wait_until="domcontentloaded", timeout=35000)
+        prefill_login_email(page, user_email)
+    except Exception:
+        pass
+    worker.set_progress(1, len(tab_items), f"Opened 1/{len(tab_items)} tabs")
+
+    for idx, (_lbl, u) in enumerate(reversed(tab_items[:-1]), start=2):
+        human_delay(0.5, 1.0)
+        p_extra = page.context.new_page()
+        last_focus_page = p_extra
+        try:
+            p_extra.goto(u, wait_until="domcontentloaded", timeout=30000)
+            prefill_login_email(p_extra, user_email)
+        except Exception:
+            pass
+        worker.set_progress(idx, len(tab_items), f"Opened {idx}/{len(tab_items)} tabs")
+
+    try:
+        last_focus_page.bring_to_front()
+    except Exception:
+        pass
+
+    proceeded = worker.wait_for_human(
+        f"Opened {labels} in Chrome. Sign in (Google SSO / {user_email or 'your email'}), then click Resume."
+    )
+    try:
+        page.context.storage_state(path=str(DATA_DIR / "cloud_session.json"))
+    except Exception:
+        pass
+
+    verify_res = None
+    if proceeded and not worker.should_stop():
+        # If user closed Chrome window manually instead of clicking Resume, reopen clean page before verifying
+        live_page = page
+        try:
+            if live_page.is_closed():
+                live_page = worker._ensure_browser()
+        except Exception:
+            live_page = worker._ensure_browser()
+        verify_res = verify_portal_logins(
+            live_page,
+            worker,
+            db,
+            portal_keys=[t["key"] for t in chosen],
+        )
+        worker._persist_session_snapshot()
+    return {"ready": True, "opened": [t["key"] for t in chosen], "verified": verify_res}
+
+
 def human_delay(min_s: float = 1.2, max_s: float = 3.2) -> None:
     """Sleep for a natural randomized duration."""
     duration = random.uniform(min_s, max_s)

@@ -29,7 +29,7 @@ from .human_browser import (
     LOGIN_PORTAL_TARGETS,
     BrowserWorker,
     get_saved_portal_logins,
-    human_delay,
+    run_portal_login_session,
     verify_portal_logins,
 )
 from .linkedin_engine import (
@@ -298,47 +298,14 @@ def create_handler(state: AppState):
                     return self._send_json({"ok": True, "added_tabs": len(tab_pairs)})
 
                 def _open_login_tabs(page, worker):
-                    urls = [t["login_url"] for t in chosen]
-                    labels = ", ".join(t["label"] for t in chosen)
-                    worker.set_progress(0, len(urls), f"Opening login tab(s): {labels}...")
-                    # Open background tabs first so urls[0] is created last and becomes the active foreground tab.
-                    last_focus_page = page
-                    try:
-                        page.goto(urls[-1], wait_until="domcontentloaded", timeout=35000)
-                    except Exception:
-                        pass
-                    worker.set_progress(1, len(urls), f"Opened 1/{len(urls)} tabs")
-                    for idx, u in enumerate(reversed(urls[:-1]), start=2):
-                        human_delay(0.5, 1.0)
-                        p_extra = page.context.new_page()
-                        last_focus_page = p_extra
-                        try:
-                            p_extra.goto(u, wait_until="domcontentloaded", timeout=30000)
-                        except Exception:
-                            pass
-                        worker.set_progress(idx, len(urls), f"Opened {idx}/{len(urls)} tabs")
-
-                    try:
-                        last_focus_page.bring_to_front()
-                    except Exception:
-                        pass
-
-                    proceeded = worker.wait_for_human(
-                        f"Opened {labels} in Chrome. Log in to those portals (1-time setup — stays saved!), then click Resume."
+                    profile = state.db.get_profile()
+                    return run_portal_login_session(
+                        page,
+                        worker,
+                        state.db,
+                        chosen,
+                        user_email=str(profile.get("email") or ""),
                     )
-                    try:
-                        page.context.storage_state(path=str(DATA_DIR / "cloud_session.json"))
-                    except Exception:
-                        pass
-                    verify_res = None
-                    if proceeded and not worker.should_stop():
-                        verify_res = verify_portal_logins(
-                            page,
-                            worker,
-                            state.db,
-                            portal_keys=[t["key"] for t in chosen],
-                        )
-                    return {"ready": True, "opened": [t["key"] for t in chosen], "verified": verify_res}
 
                 accepted = state.worker.submit("Account Login Session", _open_login_tabs)
                 if not accepted:

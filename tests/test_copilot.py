@@ -1166,6 +1166,51 @@ class CopilotTests(unittest.TestCase):
         self.assertEqual(funnel["jobs_expired"], 1)
         self.assertGreaterEqual(funnel["jobs_applied_total"], 1)
 
+    def test_login_session_reopens_closed_page_and_prefills_email(self) -> None:
+        from app.human_browser import has_google_account_session, prefill_login_email, run_portal_login_session
+
+        d_g = Path(self.tmp.name) / "d_g"
+        p_g = Path(self.tmp.name) / "p_g"
+        d_g.mkdir(parents=True, exist_ok=True)
+        p_g.mkdir(parents=True, exist_ok=True)
+        self.assertFalse(has_google_account_session(data_dir=d_g, profile_dir=p_g))
+        (d_g / "cloud_session.json").write_text(
+            json.dumps({"cookies": [{"domain": ".google.com", "name": "SID", "value": "g1"}]}),
+            encoding="utf-8",
+        )
+        self.assertTrue(has_google_account_session(data_dir=d_g, profile_dir=p_g))
+
+        fake_inp = MagicMock()
+        fake_inp.count.return_value = 1
+        fake_inp.is_visible.return_value = True
+        fake_inp.input_value.return_value = ""
+        fake_loc = MagicMock()
+        fake_loc.first = fake_inp
+        fake_page = MagicMock()
+        fake_page.locator.return_value = fake_loc
+        fake_page.is_closed.return_value = True
+        self.assertTrue(prefill_login_email(fake_page, "nishantupadhya567@gmail.com"))
+        fake_inp.fill.assert_called_once_with("nishantupadhya567@gmail.com", timeout=1500)
+
+        fresh_page = MagicMock()
+        fresh_page.is_closed.return_value = False
+        fake_worker = MagicMock()
+        fake_worker.wait_for_human.return_value = True
+        fake_worker.should_stop.return_value = False
+        fake_worker._ensure_browser.return_value = fresh_page
+
+        with patch("app.human_browser.verify_portal_logins", return_value={"checked": 1, "verified_count": 1, "results": {}}) as m_ver:
+            res = run_portal_login_session(
+                fake_page,
+                fake_worker,
+                self.db,
+                [{"key": "naukri", "label": "Naukri.com", "login_url": "https://www.naukri.com/nlogin/login"}],
+                user_email="nishantupadhya567@gmail.com",
+            )
+        self.assertTrue(res["ready"])
+        fake_worker._ensure_browser.assert_called_once()
+        m_ver.assert_called_once_with(fresh_page, fake_worker, self.db, portal_keys=["naukri"])
+
 
 if __name__ == "__main__":
     unittest.main()
