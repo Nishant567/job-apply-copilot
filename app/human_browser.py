@@ -691,7 +691,12 @@ class BrowserWorker:
                 self.status.get("state") == "waiting_human"
                 and self.status.get("current_task") == "Account Login Session"
             )
-            if not is_login_wait:
+            if not is_login_wait or self._context is None:
+                return False
+            try:
+                if not self._context.pages:
+                    return False
+            except Exception:
                 return False
             labels = ", ".join(lbl for lbl, _ in items)
             self.status["message"] = f"Adding login tab(s): {labels}..."
@@ -706,36 +711,54 @@ class BrowserWorker:
         """Pause worker safely until user clicks Resume/Stop or closes Chrome, opening extra login tabs if queued."""
         self._resume_event.clear()
         self._set_status(state="waiting_human", human_prompt=prompt, message=prompt)
-        last_sync = 0.0
         closed_polls = 0
         while not self._resume_event.wait(timeout=0.4):
-            # Drain any newly requested login tabs into the same open browser window (deduped by URL host)
-            opened_any = False
-            existing_urls: list[str] = []
+            # Drain any newly requested login tabs into the same open browser window (focusing existing tabs if already open)
+            drained_any = False
+            focus_page: Page | None = None
+            existing_pages: list[Any] = []
             if self._context is not None:
                 try:
-                    existing_urls = [str(getattr(p, "url", "") or "").lower() for p in self._context.pages]
+                    existing_pages = list(self._context.pages)
                 except Exception:
-                    existing_urls = []
+                    existing_pages = []
             while not self._pending_login_tabs.empty():
                 try:
-                    label, url = self._pending_login_tabs.get_nowait()
+                    _label, url = self._pending_login_tabs.get_nowait()
                 except queue.Empty:
                     break
+                drained_any = True
                 if self._context is not None:
                     host_hint = url.split("://", 1)[-1].split("/", 1)[0].lstrip("www.").lower()
-                    if host_hint and any(host_hint in eu for eu in existing_urls):
+                    matched_page = None
+                    if host_hint:
+                        for ep in existing_pages:
+                            try:
+                                if host_hint in str(getattr(ep, "url", "") or "").lower():
+                                    matched_page = ep
+                                    break
+                            except Exception:
+                                continue
+                    if matched_page is not None:
+                        focus_page = matched_page
                         continue
                     try:
                         extra_page = self._context.new_page()
-                        extra_page.goto(url, wait_until="domcontentloaded", timeout=25000)
-                        extra_page.bring_to_front()
-                        existing_urls.append(url.lower())
-                        opened_any = True
+                        try:
+                            extra_page.goto(url, wait_until="domcontentloaded", timeout=12000)
+                        except Exception:
+                            pass
+                        existing_pages.append(extra_page)
+                        focus_page = extra_page
                     except Exception:
                         pass
 
-            if opened_any:
+            if drained_any:
+                if focus_page is not None:
+                    try:
+                        focus_page.bring_to_front()
+                    except Exception:
+                        pass
                 with self._lock:
                     self.status["message"] = self.status.get("human_prompt", self.status["message"])
 

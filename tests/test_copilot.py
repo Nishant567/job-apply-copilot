@@ -1231,6 +1231,25 @@ class CopilotTests(unittest.TestCase):
         self.assertGreaterEqual(__import__("time").monotonic() - t0, 0.7)
         self.assertEqual(fake_ctx.storage_state.call_count, 0)
 
+        # Clicking a batch whose tab is already open must bring it to front and clear 'Adding login tab(s)...'
+        fake_existing = MagicMock()
+        fake_existing.url = "https://apna.co/login"
+        w2 = BrowserWorker.__new__(BrowserWorker)
+        w2._lock = __import__("threading").Lock()
+        w2._resume_event = __import__("threading").Event()
+        w2._pending_login_tabs = __import__("queue").Queue()
+        w2._export_done_evt = None
+        w2._stop_requested = False
+        w2.status = {"state": "waiting_human", "current_task": "Account Login Session", "message": "Waiting", "human_prompt": "Waiting", "progress": {"done": 1, "total": 1}}
+        ctx2 = MagicMock()
+        ctx2.pages = [fake_existing]
+        w2._context = ctx2
+        self.assertTrue(w2.add_login_tabs_if_active([("Apna Jobs", "https://apna.co/login")]))
+        __import__("threading").Timer(0.9, w2.resume_from_human).start()
+        w2.wait_for_human("Opened...")
+        fake_existing.bring_to_front.assert_called_once()
+        self.assertNotIn("Adding login tab(s)", w2.status["message"])
+
     def test_apna_live_auth_detects_token_cookies_and_localstorage(self) -> None:
         from app.human_browser import _inspect_live_portal_auth, get_saved_portal_logins
 
