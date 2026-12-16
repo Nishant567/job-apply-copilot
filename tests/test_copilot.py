@@ -1213,22 +1213,23 @@ class CopilotTests(unittest.TestCase):
         m_ver.assert_not_called()
         self.assertNotIn("naukri", self.db.get_portal_verifications())
 
-        # wait_for_human must NOT exit prematurely when storage_state throws a transient exception
+        # wait_for_human must NOT call storage_state() in a periodic loop or exit prematurely
         w = BrowserWorker.__new__(BrowserWorker)
         w._lock = __import__("threading").Lock()
         w._resume_event = __import__("threading").Event()
         w._pending_login_tabs = __import__("queue").Queue()
+        w._export_done_evt = None
         w._stop_requested = False
         w.status = {"state": "idle", "current_task": "", "message": "", "human_prompt": "", "progress": {"done": 0, "total": 0}}
         fake_ctx = MagicMock()
         fake_ctx.pages = [fake_page]
-        fake_ctx.storage_state.side_effect = RuntimeError("transient cdp busy")
         w._context = fake_ctx
         __import__("threading").Timer(0.9, w.resume_from_human).start()
         t0 = __import__("time").monotonic()
         ok_wait = w.wait_for_human("Waiting on login")
         self.assertTrue(ok_wait)
         self.assertGreaterEqual(__import__("time").monotonic() - t0, 0.7)
+        self.assertEqual(fake_ctx.storage_state.call_count, 0)
 
     def test_apna_live_auth_detects_token_cookies_and_localstorage(self) -> None:
         from app.human_browser import _inspect_live_portal_auth, get_saved_portal_logins

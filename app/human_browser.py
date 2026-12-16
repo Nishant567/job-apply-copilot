@@ -642,6 +642,7 @@ class BrowserWorker:
         self._lock = threading.Lock()
         self._resume_event = threading.Event()
         self._pending_login_tabs: queue.Queue[tuple[str, str]] = queue.Queue()
+        self._export_done_evt: threading.Event | None = None
         self._stop_requested = False
 
         self.status: dict[str, Any] = {
@@ -739,7 +740,8 @@ class BrowserWorker:
                     self.status["message"] = self.status.get("human_prompt", self.status["message"])
 
             if self._context is not None:
-                # Only exit if all Chrome windows were genuinely closed (never break on storage_state errors)
+                # Only exit if all Chrome windows were genuinely closed; never poll storage_state() periodically
+                # because Playwright's storage_state() spins up temporary Chrome renderer/worker processes per origin.
                 try:
                     pages = self._context.pages
                     if not pages:
@@ -755,13 +757,14 @@ class BrowserWorker:
                             break
                     continue
 
-                now_m = time.monotonic()
-                if opened_any or now_m - last_sync >= 8.0:
-                    last_sync = now_m
+                export_evt = getattr(self, "_export_done_evt", None)
+                if export_evt is not None:
+                    self._export_done_evt = None
                     try:
                         self._context.storage_state(path=str(DATA_DIR / "cloud_session.json"))
                     except Exception:
                         pass
+                    export_evt.set()
         return not self._stop_requested
 
     def submit(self, task_name: str, fn: Callable[[Page, "BrowserWorker"], Any]) -> bool:
@@ -797,12 +800,16 @@ class BrowserWorker:
             finally:
                 done_evt.set()
 
-        # If worker is currently idle, submit export task; if waiting_human/running, read saved file if present
+        # If worker is currently idle, submit export task; if waiting_human, trigger a single on-demand snapshot
         with self._lock:
-            busy = self.status["state"] in ("running", "waiting_human")
-        if not busy:
+            cur_state = self.status["state"]
+        if cur_state == "idle" or cur_state == "error":
             if self.submit("Export Cloud Session", _do_export):
                 done_evt.wait(timeout=25.0)
+        elif cur_state == "waiting_human":
+            evt = threading.Event()
+            self._export_done_evt = evt
+            evt.wait(timeout=12.0)
         if err_box:
             raise RuntimeError(err_box[0])
         if not state_file.is_file():
