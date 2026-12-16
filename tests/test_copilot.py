@@ -1212,6 +1212,36 @@ class CopilotTests(unittest.TestCase):
         fake_worker._ensure_browser.assert_called_once()
         m_ver.assert_called_once_with(fresh_page, fake_worker, self.db, portal_keys=["naukri"])
 
+    def test_apna_live_auth_detects_token_cookies_and_localstorage(self) -> None:
+        from app.human_browser import _inspect_live_portal_auth, get_saved_portal_logins
+
+        apna_page = MagicMock()
+        apna_page.url = "https://apna.co/"
+        apna_page.locator.return_value.inner_text.return_value = "Jobs in Delhi NCR"
+        apna_page.locator.return_value.filter.return_value.first.count.return_value = 0
+        apna_page.context.cookies.return_value = [
+            {"name": "authToken", "value": "jwt_tok"},
+            {"name": "userId", "value": "3635359"},
+        ]
+        apna_page.evaluate.return_value = True
+        with patch("app.human_browser.detect_human_gate", return_value=None), patch("app.human_browser.is_login_wall", return_value=None):
+            ok, reason = _inspect_live_portal_auth(apna_page, "apna")
+        self.assertTrue(ok)
+        self.assertIn("Apna Jobs", reason)
+
+        # False analytics-only Apna cookies (no authToken) must stay logged_in=False
+        d_ap = Path(self.tmp.name) / "d_ap"
+        p_ap = Path(self.tmp.name) / "p_ap"
+        d_ap.mkdir(parents=True, exist_ok=True)
+        p_ap.mkdir(parents=True, exist_ok=True)
+        (d_ap / "cloud_session.json").write_text(
+            json.dumps({"cookies": [{"domain": ".apna.co", "name": "_ga", "value": "123"}, {"domain": "www.glassdoor.co.in", "name": "gdId", "value": "abc"}]}),
+            encoding="utf-8",
+        )
+        by_k = {s["key"]: s for s in get_saved_portal_logins(data_dir=d_ap, profile_dir=p_ap)}
+        self.assertFalse(by_k["apna"]["logged_in"])
+        self.assertFalse(by_k["glassdoor"]["logged_in"])
+
 
 if __name__ == "__main__":
     unittest.main()

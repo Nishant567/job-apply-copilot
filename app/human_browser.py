@@ -43,7 +43,7 @@ LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
     {"key": "cutshort", "label": "Cutshort", "mode": "direct_apply", "login_url": "https://cutshort.io/", "verify_url": "https://cutshort.io/profile", "domains": ("cutshort.io",), "auth_names": ("cutshort_authentication",), "group": "batch1"},
     # Batch 2 (5 Top Indian Boards + NextHire)
     {"key": "nexthire", "label": "NextHire", "mode": "discovery_only", "login_url": "https://www.nexthire.in/", "verify_url": "https://www.nexthire.in/", "domains": ("nexthire.in", "nexthire.co", "mynexthire.com"), "auth_names": (), "group": "batch2"},
-    {"key": "apna", "label": "Apna Jobs", "mode": "direct_apply", "login_url": "https://apna.co/login", "verify_url": "https://apna.co/", "domains": ("apna.co",), "auth_names": (), "group": "batch2"},
+    {"key": "apna", "label": "Apna Jobs", "mode": "direct_apply", "login_url": "https://apna.co/login", "verify_url": "https://apna.co/", "domains": ("apna.co",), "auth_names": ("authToken", "refreshToken", "userId"), "group": "batch2"},
     {"key": "glassdoor", "label": "Glassdoor India", "mode": "captcha_gated", "login_url": "https://www.glassdoor.co.in/profile/login_input.htm", "verify_url": "https://www.glassdoor.co.in/member/home/index.htm", "domains": ("glassdoor.co.in", "glassdoor.com"), "auth_names": (), "group": "batch2"},
     {"key": "workindia", "label": "WorkIndia", "mode": "direct_apply", "login_url": "https://www.workindia.in/login/", "verify_url": "https://www.workindia.in/", "domains": ("workindia.in",), "auth_names": (), "group": "batch2"},
     {"key": "shine", "label": "Shine.com", "mode": "direct_apply", "login_url": "https://www.shine.com/myshine/login/", "verify_url": "https://www.shine.com/myshine/mydashboard/", "domains": ("shine.com",), "auth_names": (), "group": "batch2"},
@@ -86,7 +86,7 @@ _NON_AUTH_EXACT_NAMES = {
     "l", "source", "hcdn", "gclb", "j", "ps", "test", "lang", "uniqueuserid", "msuid",
     "uuidab", "reghash", "city", "state", "clientid", "appversion", "puppeteer", "resmanexp",
     "expreco", "topempexp", "filter", "filtercat", "proxy_sessionid", "tawkconnectiontime",
-    "notice_behavior", "cssid", "cs_fe_uuid", "isjsloggedin", "howtort", "__obref",
+    "notice_behavior", "cssid", "cs_fe_uuid", "isjsloggedin", "howtort", "__obref", "gdid",
 }
 _FALSE_FLAG_VALUES = {"0", "false", "null", "undefined", "guest", "no"}
 
@@ -293,6 +293,25 @@ def _inspect_live_portal_auth(page: Page, portal_key: str) -> tuple[bool, str]:
         return True, "Naukri candidate homepage confirmed live."
     if portal_key == "shine" and "myshine/mydashboard" in url and not has_negative and not has_signin_cta:
         return True, "Shine dashboard confirmed live."
+    if portal_key == "apna":
+        try:
+            apna_cookies = {
+                str(c.get("name") or "")
+                for c in page.context.cookies("https://apna.co")
+                if str(c.get("value") or "").strip()
+            }
+        except Exception:
+            apna_cookies = set()
+        try:
+            apna_auth = bool(
+                page.evaluate(
+                    "() => { try { const raw = localStorage.getItem('APNA_SHARED_STORE:AUTH'); const parsed = raw ? JSON.parse(raw) : {}; return Boolean(parsed && parsed.state && parsed.state.isUserAuthenticated && parsed.state.userAuthToken); } catch { return false; } }"
+                )
+            )
+        except Exception:
+            apna_auth = False
+        if apna_auth or ("authToken" in apna_cookies and "userId" in apna_cookies):
+            return True, "Apna Jobs authenticated session confirmed live."
 
     if has_positive and not has_negative:
         return True, "Live authenticated session confirmed."
