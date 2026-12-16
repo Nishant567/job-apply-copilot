@@ -60,6 +60,11 @@ LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
     {"key": "gulftalent", "label": "GulfTalent", "mode": "captcha_gated", "login_url": "https://www.gulftalent.com/candidates/login", "verify_url": "https://www.gulftalent.com/candidates", "domains": ("gulftalent.com",), "auth_names": (), "group": "batch4"},
     {"key": "instagram", "label": "Instagram Jobs", "mode": "discovery_only", "login_url": "https://www.instagram.com/accounts/login/", "verify_url": "https://www.instagram.com/", "domains": ("instagram.com",), "auth_names": ("sessionid", "ds_user_id"), "group": "batch4"},
     {"key": "jobrapido", "label": "JobRapido", "mode": "discovery_only", "login_url": "https://in.jobrapido.com/login", "verify_url": "https://in.jobrapido.com/favouritejobs", "domains": ("jobrapido.com",), "auth_names": (), "group": "batch4"},
+    # Batch 5 (4 Startup & Remote-First Boards)
+    {"key": "weworkremotely", "label": "We Work Remotely", "mode": "direct_apply", "login_url": "https://weworkremotely.com/users/sign_in", "verify_url": "https://weworkremotely.com/", "domains": ("weworkremotely.com",), "auth_names": (), "group": "batch5"},
+    {"key": "welcometothejungle", "label": "Welcome to the Jungle", "mode": "direct_apply", "login_url": "https://www.welcometothejungle.com/en/signin", "verify_url": "https://www.welcometothejungle.com/en/me/profile", "domains": ("welcometothejungle.com",), "auth_names": (), "group": "batch5"},
+    {"key": "ycombinator", "label": "YC Work at a Startup", "mode": "direct_apply", "login_url": "https://account.ycombinator.com/?continue=https%3A%2F%2Fwww.workatastartup.com%2F", "verify_url": "https://www.workatastartup.com/jobs", "domains": ("workatastartup.com", "ycombinator.com"), "auth_names": (), "group": "batch5"},
+    {"key": "himalayas", "label": "Himalayas", "mode": "direct_apply", "login_url": "https://himalayas.app/login", "verify_url": "https://himalayas.app/jobs", "domains": ("himalayas.app",), "auth_names": (), "group": "batch5"},
 ]
 
 _ANALYTICS_COOKIE_PREFIXES = (

@@ -38,6 +38,10 @@ PLATFORM_DAILY_LIMITS: dict[str, int] = {
     "naukrigulf": 6,
     "gulftalent": 6,
     "jobrapido": 8,
+    "weworkremotely": 6,
+    "welcometothejungle": 6,
+    "ycombinator": 6,
+    "himalayas": 6,
 }
 
 # Human-like delay ranges (seconds)

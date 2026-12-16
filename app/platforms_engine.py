@@ -253,6 +253,50 @@ PLATFORM_SPECS: dict[str, PlatformSpec] = {
         apply_selector="a.result-item__link, .result-item__cta button.jr-button--rounded, button:has-text('Apply'), a:has-text('Apply')",
         mode="discovery_only",
     ),
+    "weworkremotely": PlatformSpec(
+        key="weworkremotely",
+        label="We Work Remotely",
+        base_url="https://weworkremotely.com",
+        login_url="https://weworkremotely.com/users/sign_in",
+        card_selector="section.jobs li.feature, section.jobs li, li.new-listing-container",
+        title_selector="span.title, h4.new-listing__header__title, a[href*='/remote-jobs/']",
+        company_selector="span.company, p.new-listing__company-name",
+        location_selector="span.region, p.new-listing__company-headquarters",
+        apply_selector="a#job-apply-btn, a:has-text('Apply for this position'), button:has-text('Apply'), a:has-text('Apply')",
+    ),
+    "welcometothejungle": PlatformSpec(
+        key="welcometothejungle",
+        label="Welcome to the Jungle",
+        base_url="https://www.welcometothejungle.com",
+        login_url="https://www.welcometothejungle.com/en/signin",
+        card_selector="li[data-testid='search-results-list-item-wrapper'], article[data-testid*='job'], li.ais-Hits-item",
+        title_selector="h4, a[href*='/jobs/'], span[role='heading']",
+        company_selector="span[class*='Company'], a[href*='/companies/']",
+        location_selector="p[class*='location'], span[class*='location']",
+        apply_selector="button[data-testid='job_header-button-apply'], button:has-text('Apply'), a:has-text('Apply')",
+    ),
+    "ycombinator": PlatformSpec(
+        key="ycombinator",
+        label="YC Work at a Startup",
+        base_url="https://www.workatastartup.com",
+        login_url="https://account.ycombinator.com/?continue=https%3A%2F%2Fwww.workatastartup.com%2F",
+        card_selector="div.jobs-list > div, div[class*='JobCard'], div.company-details",
+        title_selector="a[href*='/jobs/'], div.job-name a",
+        company_selector="span.company-title, a[href*='/companies/'], h4",
+        location_selector="p.job-details, span[class*='location']",
+        apply_selector="a:has-text('Apply'), button:has-text('Apply')",
+    ),
+    "himalayas": PlatformSpec(
+        key="himalayas",
+        label="Himalayas",
+        base_url="https://himalayas.app",
+        login_url="https://himalayas.app/login",
+        card_selector="article, div[class*='job-card']",
+        title_selector="a[href*='/companies/'][href*='/jobs/'], h2 a, h3 a",
+        company_selector="a[href*='/companies/']:not([href*='/jobs/']), span[class*='company']",
+        location_selector="span[class*='location'], div[class*='location']",
+        apply_selector="a:has-text('Apply'), button:has-text('Apply')",
+    ),
 }
 
 
@@ -314,6 +358,10 @@ def build_platform_search_url(platform_key: str, profile: dict[str, Any]) -> str
         "uplers": f"https://platform.uplers.com/jobs?search={quote_plus(primary_query)}",
         "snaphunt": f"https://snaphunt.com/jobs?keyword={quote_plus(primary_query)}&location={quote_plus(loc)}",
         "jobrapido": f"https://in.jobrapido.com/?w={quote_plus(primary_query)}&l={quote_plus(loc)}&sortby=publish_date",
+        "weworkremotely": f"https://weworkremotely.com/remote-jobs/search?term={quote_plus(primary_query)}",
+        "welcometothejungle": f"https://www.welcometothejungle.com/en/jobs?query={quote_plus(primary_query)}",
+        "ycombinator": f"https://www.workatastartup.com/jobs?query={quote_plus(primary_query)}",
+        "himalayas": f"https://himalayas.app/jobs?q={quote_plus(primary_query)}",
     }
     if platform_key not in url_map:
         raise ValueError(f"Unsupported platform: {platform_key}")
@@ -569,6 +617,7 @@ def search_all_platforms(
         "naukri", "nexthire", "hirist", "apna", "glassdoor", "workindia", "shine",
         "instahyre", "cutshort", "uplers", "snaphunt", "foundit", "timesjobs",
         "naukrigulf", "gulftalent", "wellfound", "weekday", "indeed", "jobrapido",
+        "weworkremotely", "welcometothejungle", "ycombinator", "himalayas",
     ]
     targets = platforms or [k for k in default_order if k in PLATFORM_DAILY_LIMITS]
     summary: dict[str, int] = {}

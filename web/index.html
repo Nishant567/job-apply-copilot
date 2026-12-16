@@ -106,7 +106,7 @@
         <div class="autopilot-chips">
           <span>Daily Goals: <strong>Naukri min 9/10</strong> • <strong>Top Portals min (limit-1)</strong> • <strong>LinkedIn min 6/7</strong> • <strong>Gmail 10/10</strong></span>
           <span>•</span>
-          <span id="autopilot-readiness-text">Verified Portals: 0 / 21</span>
+          <span id="autopilot-readiness-text">Verified Portals: 0 / 25</span>
         </div>
         <div id="funnel-metrics-strip" class="funnel-strip" aria-label="Pipeline Funnel Metrics"></div>
       </div>
@@ -244,7 +244,7 @@
             <div class="btn-row">
               <button type="button" id="btn-add-manual-job" class="btn btn-secondary">+ Paste Job / JD</button>
               <select id="portal-select" aria-label="Select Job Portal" class="portal-select">
-                <option value="all">All 19 Portals (Naukri + Shine + Cutshort + JobRapido + More)</option>
+                <option value="all">All 23 Portals (Naukri + Shine + WWR + YC Jobs + More)</option>
                 <option value="naukri">1. Naukri.com (Max 10/day)</option>
                 <option value="hirist">2. Hirist.tech (Max 8/day)</option>
                 <option value="instahyre">3. Instahyre (Max 8/day)</option>
@@ -264,6 +264,10 @@
                 <option value="naukrigulf">17. NaukriGulf (Max 6/day)</option>
                 <option value="gulftalent">18. GulfTalent (Max 6/day)</option>
                 <option value="jobrapido">19. JobRapido India (Max 8/day)</option>
+                <option value="weworkremotely">20. We Work Remotely / WWR (Max 6/day)</option>
+                <option value="welcometothejungle">21. Welcome to the Jungle (Max 6/day)</option>
+                <option value="ycombinator">22. YC Work at a Startup (Max 6/day)</option>
+                <option value="himalayas">23. Himalayas Remote (Max 6/day)</option>
               </select>
               <button type="button" id="btn-search-naukri" class="btn btn-secondary">Search Selected Portal</button>
               <button type="button" id="btn-apply-naukri-daily" class="btn btn-naukri">Apply High-Match Across Portals</button>
@@ -289,7 +293,7 @@
             <div class="btn-row">
               <input type="search" id="job-search-input" class="search-input-compact" placeholder="Search role, company, skill...">
               <button type="button" id="btn-archive-stale" class="btn btn-small btn-secondary">Clean Stale Jobs</button>
-              <button type="button" id="btn-toggle-all-quotas" class="btn btn-small btn-secondary">All 19 Portal Quotas</button>
+              <button type="button" id="btn-toggle-all-quotas" class="btn btn-small btn-secondary">All 23 Portal Quotas</button>
             </div>
           </div>
 
@@ -536,7 +540,7 @@
             </fieldset>
 
             <fieldset class="mt-gap">
-              <legend>1-Time Saved Logins Hub — Top 21 Tools &amp; Portals (<span id="login-hub-summary">0 / 21 Verified</span>)</legend>
+              <legend>1-Time Saved Logins Hub — Top 25 Tools &amp; Portals (<span id="login-hub-summary">0 / 25 Verified</span>)</legend>
               <div class="wizard-card" aria-label="Guided 1-Time Login Setup">
                 <div class="wizard-step">
                   <strong>Step 1: Open Guided Tabs in noVNC</strong>
@@ -559,6 +563,7 @@
                 <button type="button" id="btn-login-batch2" class="btn btn-secondary">Batch 2 (5): NextHire, Apna, Glassdoor, WorkIndia, Shine</button>
                 <button type="button" id="btn-login-batch3" class="btn btn-secondary">Batch 3 (5): Uplers, Snaphunt, Foundit, TimesJobs, Wellfound</button>
                 <button type="button" id="btn-login-batch4" class="btn btn-secondary">Batch 4 (6): Indeed, Weekday, NaukriGulf, GulfTalent, Instagram, JobRapido</button>
+                <button type="button" id="btn-login-batch5" class="btn btn-secondary">Batch 5 (4): WWR, Welcome to the Jungle, YC Jobs, Himalayas</button>
               </div>
               <div id="login-hub-grid" class="login-hub-grid mt-gap-sm" aria-label="Top 20 Portal Login Checklist"></div>
             </fieldset>

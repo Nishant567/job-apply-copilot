@@ -423,15 +423,16 @@ class CopilotTests(unittest.TestCase):
         from app.config import PLATFORM_DAILY_LIMITS
         from app.platforms_engine import PLATFORM_SPECS, build_platform_search_url
 
-        self.assertEqual(len(PLATFORM_DAILY_LIMITS), 19)
-        self.assertIn("jobrapido", PLATFORM_DAILY_LIMITS)
+        self.assertEqual(len(PLATFORM_DAILY_LIMITS), 23)
+        for new_k in ("jobrapido", "weworkremotely", "welcometothejungle", "ycombinator", "himalayas"):
+            self.assertIn(new_k, PLATFORM_DAILY_LIMITS)
         for key in PLATFORM_SPECS:
             url = build_platform_search_url(key, self.profile)
             self.assertTrue(url.startswith("https://"), f"Bad URL for {key}: {url}")
 
         usage = self.db.get_daily_usage()
         self.assertIn("portals", usage)
-        self.assertEqual(len(usage["portals"]), 19)
+        self.assertEqual(len(usage["portals"]), 23)
         self.assertEqual(usage["portals"]["nexthire"]["limit"], 8)
         self.assertEqual(usage["portals"]["uplers"]["limit"], 8)
         self.assertEqual(usage["portals"]["snaphunt"]["limit"], 8)
@@ -584,7 +585,7 @@ class CopilotTests(unittest.TestCase):
         statuses = get_saved_portal_logins(data_dir=data_dir, profile_dir=prof_dir)
         by_key = {s["key"]: s for s in statuses}
         self.assertEqual(len(statuses), len(LOGIN_PORTAL_TARGETS))
-        self.assertEqual(len(statuses), 21)
+        self.assertEqual(len(statuses), 25)
         self.assertTrue(by_key["linkedin"]["logged_in"])
         self.assertTrue(by_key["naukri"]["logged_in"])
         self.assertTrue(by_key["hirist"]["logged_in"])

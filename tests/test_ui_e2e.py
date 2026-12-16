@@ -99,8 +99,8 @@ class UiE2ETests(unittest.TestCase):
                     self.assertTrue(page.is_visible("#login-hub-grid"))
                     self.assertTrue(page.is_visible(".wizard-card"))
                     self.assertTrue(page.is_visible("#btn-verify-logins"))
-                    self.assertEqual(page.locator("[data-login-portal]").count(), 21)
-                    self.assertEqual(page.locator(".mode-badge").count(), 21)
+                    self.assertEqual(page.locator("[data-login-portal]").count(), 25)
+                    self.assertEqual(page.locator(".mode-badge").count(), 25)
                     page.click("#form-profile button[type='submit']")
                     self.assertEqual(page.get_attribute("#pf-full-name", "aria-invalid"), "true")
 

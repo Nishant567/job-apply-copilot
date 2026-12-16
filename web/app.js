@@ -160,7 +160,7 @@ function renderUsage() {
   const readiness = document.getElementById("autopilot-readiness-text");
   if (readiness) {
     const verifiedCnt = (state.loginStatuses || []).filter((x) => x.verified === true).length;
-    const totalCnt = (state.loginStatuses || []).length || 21;
+    const totalCnt = (state.loginStatuses || []).length || 25;
     readiness.textContent = `Verified Portals: ${verifiedCnt} / ${totalCnt} • Discovery Pool: ${u.totals?.jobs_discovered || 0} jobs`;
   }
 
@@ -508,8 +508,8 @@ function renderLoginHub() {
   const verifiedCount = list.filter((x) => x.verified === true).length;
   if (summary) {
     summary.textContent = verifiedCount > 0
-      ? `${verifiedCount} Verified / ${savedCount} Active of ${list.length || 21}`
-      : `${savedCount} / ${list.length || 21} Active`;
+      ? `${verifiedCount} Verified / ${savedCount} Active of ${list.length || 25}`
+      : `${savedCount} / ${list.length || 25} Active`;
   }
   if (!list.length) {
     grid.innerHTML = `<span class="muted">Loading login statuses...</span>`;
@@ -799,7 +799,7 @@ function setupActions() {
     try {
       const platform = document.getElementById("portal-select").value || "all";
       await apiPost("/api/portals/search", { platform, max_jobs: 12 });
-      showToast(`Searching ${platform === "all" ? "all 19 job portals" : platform}...`);
+      showToast(`Searching ${platform === "all" ? "all 23 job portals" : platform}...`);
       await refreshAll();
     } catch (err) {
       showToast(err.message);
@@ -848,7 +848,7 @@ function setupActions() {
   document.getElementById("btn-quick-verify")?.addEventListener("click", async () => {
     try {
       await apiPost("/api/browser/verify-logins", {});
-      showToast("Checking real live logins across all 21 portals...");
+      showToast("Checking real live logins across all 25 portals...");
       await refreshAll();
     } catch (err) {
       showToast(err.message);
@@ -868,7 +868,7 @@ function setupActions() {
   document.getElementById("btn-toggle-all-quotas")?.addEventListener("click", () => {
     state.showAllQuotas = !state.showAllQuotas;
     const btn = document.getElementById("btn-toggle-all-quotas");
-    if (btn) btn.textContent = state.showAllQuotas ? "Hide Empty Quotas" : "All 19 Portal Quotas";
+    if (btn) btn.textContent = state.showAllQuotas ? "Hide Empty Quotas" : "All 23 Portal Quotas";
     renderUsage();
   });
 
@@ -949,7 +949,7 @@ function setupActions() {
   document.getElementById("btn-verify-logins")?.addEventListener("click", async () => {
     try {
       await apiPost("/api/browser/verify-logins", {});
-      showToast("Checking real live logins across all 21 portals (not just cookies)...");
+      showToast("Checking real live logins across all 25 portals (not just cookies)...");
       await refreshAll();
     } catch (err) {
       showToast(err.message);
@@ -1000,6 +1000,16 @@ function setupActions() {
     try {
       await apiPost("/api/browser/login", { platform: "batch4" });
       showToast("Opening Batch 4 (Indeed, Weekday, NaukriGulf, GulfTalent, Instagram, JobRapido) for login...");
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-login-batch5")?.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/browser/login", { platform: "batch5" });
+      showToast("Opening Batch 5 (WWR, Welcome to the Jungle, YC Jobs, Himalayas) for login...");
       await refreshAll();
     } catch (err) {
       showToast(err.message);
