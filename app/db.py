@@ -872,6 +872,17 @@ class Database:
                 (key, 1 if verified else 0, (reason or "")[:240], (account_hint or "")[:120], now_local_str()),
             )
 
+    def clear_failed_portal_verification(self, portal_key: str) -> None:
+        """Clear a stale failed verification row when fresh auth cookies are captured."""
+        key = (portal_key or "").strip().lower()
+        if not key:
+            return
+        with self.connect() as conn:
+            conn.execute(
+                "DELETE FROM portal_verifications WHERE portal_key = ? AND verified = 0",
+                (key,),
+            )
+
     def get_portal_verifications(self) -> dict[str, dict[str, Any]]:
         """Return saved live portal login verification states keyed by portal_key."""
         with self.connect() as conn:

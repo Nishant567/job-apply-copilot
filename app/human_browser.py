@@ -421,24 +421,43 @@ def run_portal_login_session(
     chosen: list[dict[str, Any]],
     user_email: str = "",
 ) -> dict[str, Any]:
-    """Open chosen portal login tabs (plus Google SSO if needed), pre-fill email, wait, and verify live."""
-    tab_items: list[tuple[str, str]] = [(t["label"], t["login_url"]) for t in chosen]
+    """Open chosen portal login tabs once (plus Google SSO if needed), pre-fill email, wait, and save cookies cleanly."""
+    tab_items: list[tuple[str, str, tuple[str, ...]]] = [
+        (t["label"], t["login_url"], tuple(t.get("domains") or ())) for t in chosen
+    ]
     include_google = len(tab_items) > 1 and not has_google_account_session()
     if include_google:
-        tab_items = [("Google Account", "https://accounts.google.com/")] + tab_items
+        tab_items = [("Google Account", "https://accounts.google.com/", ("accounts.google.com",))] + tab_items
 
-    labels = ", ".join(lbl for lbl, _ in tab_items)
-    worker.set_progress(0, len(tab_items), f"Opening login tab(s): {labels}...")
+    open_urls: list[str] = []
+    try:
+        open_urls = [str(getattr(p, "url", "") or "").lower() for p in page.context.pages]
+    except Exception:
+        open_urls = []
+
+    to_open: list[tuple[str, str]] = []
+    for lbl, url, doms in tab_items:
+        already_open = len(open_urls) > 1 and any(
+            any(d in existing_u for d in doms) for existing_u in open_urls if doms
+        )
+        if not already_open:
+            to_open.append((lbl, url))
+
+    if not to_open:
+        to_open = [(lbl, url) for lbl, url, _ in tab_items[:1]]
+
+    labels = ", ".join(lbl for lbl, _ in to_open)
+    worker.set_progress(0, len(to_open), f"Opening login tab(s): {labels}...")
     last_focus_page = page
     try:
-        page.goto(tab_items[-1][1], wait_until="domcontentloaded", timeout=35000)
+        page.goto(to_open[-1][1], wait_until="domcontentloaded", timeout=35000)
         prefill_login_email(page, user_email)
     except Exception:
         pass
-    worker.set_progress(1, len(tab_items), f"Opened 1/{len(tab_items)} tabs")
+    worker.set_progress(1, len(to_open), f"Opened 1/{len(to_open)} tabs")
 
-    for idx, (_lbl, u) in enumerate(reversed(tab_items[:-1]), start=2):
-        human_delay(0.5, 1.0)
+    for idx, (_lbl, u) in enumerate(reversed(to_open[:-1]), start=2):
+        human_delay(0.35, 0.7)
         p_extra = page.context.new_page()
         last_focus_page = p_extra
         try:
@@ -446,38 +465,32 @@ def run_portal_login_session(
             prefill_login_email(p_extra, user_email)
         except Exception:
             pass
-        worker.set_progress(idx, len(tab_items), f"Opened {idx}/{len(tab_items)} tabs")
+        worker.set_progress(idx, len(to_open), f"Opened {idx}/{len(to_open)} tabs")
 
     try:
         last_focus_page.bring_to_front()
     except Exception:
         pass
 
-    proceeded = worker.wait_for_human(
-        f"Opened {labels} in Chrome. Sign in (Google SSO / {user_email or 'your email'}), then click Resume."
+    worker.wait_for_human(
+        f"Opened {labels} in Chrome. Log in peacefully, then click Resume (or click Check Real Logins when done)."
     )
     try:
         page.context.storage_state(path=str(DATA_DIR / "cloud_session.json"))
     except Exception:
         pass
+    worker._persist_session_snapshot()
 
-    verify_res = None
-    if proceeded and not worker.should_stop():
-        # If user closed Chrome window manually instead of clicking Resume, reopen clean page before verifying
-        live_page = page
+    # Do NOT cycle through all batch URLs again inside one tab; only clear stale verified=0 if cookies arrived.
+    if db is not None and hasattr(db, "clear_failed_portal_verification"):
         try:
-            if live_page.is_closed():
-                live_page = worker._ensure_browser()
+            raw_cookies = {s["key"]: s for s in get_saved_portal_logins(db=None)}
+            for t in chosen:
+                if raw_cookies.get(t["key"], {}).get("cookie_logged_in"):
+                    db.clear_failed_portal_verification(t["key"])
         except Exception:
-            live_page = worker._ensure_browser()
-        verify_res = verify_portal_logins(
-            live_page,
-            worker,
-            db,
-            portal_keys=[t["key"] for t in chosen],
-        )
-        worker._persist_session_snapshot()
-    return {"ready": True, "opened": [t["key"] for t in chosen], "verified": verify_res}
+            pass
+    return {"ready": True, "opened": [t["key"] for t in chosen]}
 
 
 def human_delay(min_s: float = 1.2, max_s: float = 3.2) -> None:
@@ -693,19 +706,30 @@ class BrowserWorker:
         self._resume_event.clear()
         self._set_status(state="waiting_human", human_prompt=prompt, message=prompt)
         last_sync = 0.0
+        closed_polls = 0
         while not self._resume_event.wait(timeout=0.4):
-            # Drain any newly requested login tabs into the same open browser window
+            # Drain any newly requested login tabs into the same open browser window (deduped by URL host)
             opened_any = False
+            existing_urls: list[str] = []
+            if self._context is not None:
+                try:
+                    existing_urls = [str(getattr(p, "url", "") or "").lower() for p in self._context.pages]
+                except Exception:
+                    existing_urls = []
             while not self._pending_login_tabs.empty():
                 try:
                     label, url = self._pending_login_tabs.get_nowait()
                 except queue.Empty:
                     break
                 if self._context is not None:
+                    host_hint = url.split("://", 1)[-1].split("/", 1)[0].lstrip("www.").lower()
+                    if host_hint and any(host_hint in eu for eu in existing_urls):
+                        continue
                     try:
                         extra_page = self._context.new_page()
                         extra_page.goto(url, wait_until="domcontentloaded", timeout=25000)
                         extra_page.bring_to_front()
+                        existing_urls.append(url.lower())
                         opened_any = True
                     except Exception:
                         pass
@@ -714,19 +738,30 @@ class BrowserWorker:
                 with self._lock:
                     self.status["message"] = self.status.get("human_prompt", self.status["message"])
 
-            # Auto-sync session cookies periodically & detect if user closed Chrome manually
-            now_m = time.monotonic()
-            if self._context is not None and (opened_any or now_m - last_sync >= 4.0):
-                last_sync = now_m
+            if self._context is not None:
+                # Only exit if all Chrome windows were genuinely closed (never break on storage_state errors)
                 try:
                     pages = self._context.pages
                     if not pages:
-                        # User closed all Chrome windows -> save and complete cleanly
-                        break
-                    self._context.storage_state(path=str(DATA_DIR / "cloud_session.json"))
-                except Exception:
-                    # Context closed by user
-                    break
+                        closed_polls += 1
+                        if closed_polls >= 2:
+                            break
+                    else:
+                        closed_polls = 0
+                except Exception as exc:
+                    if "closed" in str(exc).lower():
+                        closed_polls += 1
+                        if closed_polls >= 2:
+                            break
+                    continue
+
+                now_m = time.monotonic()
+                if opened_any or now_m - last_sync >= 8.0:
+                    last_sync = now_m
+                    try:
+                        self._context.storage_state(path=str(DATA_DIR / "cloud_session.json"))
+                    except Exception:
+                        pass
         return not self._stop_requested
 
     def submit(self, task_name: str, fn: Callable[[Page, "BrowserWorker"], Any]) -> bool:

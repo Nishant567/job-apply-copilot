@@ -1167,8 +1167,8 @@ class CopilotTests(unittest.TestCase):
         self.assertEqual(funnel["jobs_expired"], 1)
         self.assertGreaterEqual(funnel["jobs_applied_total"], 1)
 
-    def test_login_session_reopens_closed_page_and_prefills_email(self) -> None:
-        from app.human_browser import has_google_account_session, prefill_login_email, run_portal_login_session
+    def test_login_session_does_not_reopen_tabs_and_wait_survives_storage_error(self) -> None:
+        from app.human_browser import BrowserWorker, has_google_account_session, prefill_login_email, run_portal_login_session
 
         d_g = Path(self.tmp.name) / "d_g"
         p_g = Path(self.tmp.name) / "p_g"
@@ -1189,28 +1189,46 @@ class CopilotTests(unittest.TestCase):
         fake_loc.first = fake_inp
         fake_page = MagicMock()
         fake_page.locator.return_value = fake_loc
-        fake_page.is_closed.return_value = True
+        fake_page.context.pages = [fake_page]
         self.assertTrue(prefill_login_email(fake_page, "nishantupadhya567@gmail.com"))
         fake_inp.fill.assert_called_once_with("nishantupadhya567@gmail.com", timeout=1500)
 
-        fresh_page = MagicMock()
-        fresh_page.is_closed.return_value = False
+        # Record stale verified=0 for naukri, then confirm run_portal_login_session clears it when cookie arrives
+        # and NEVER invokes verify_portal_logins in a loop over the login tab
+        self.db.set_portal_verification("naukri", False, "Old failure")
         fake_worker = MagicMock()
         fake_worker.wait_for_human.return_value = True
-        fake_worker.should_stop.return_value = False
-        fake_worker._ensure_browser.return_value = fresh_page
-
-        with patch("app.human_browser.verify_portal_logins", return_value={"checked": 1, "verified_count": 1, "results": {}}) as m_ver:
+        with patch("app.human_browser.verify_portal_logins") as m_ver, patch(
+            "app.human_browser.get_saved_portal_logins",
+            return_value=[{"key": "naukri", "cookie_logged_in": True}],
+        ):
             res = run_portal_login_session(
                 fake_page,
                 fake_worker,
                 self.db,
-                [{"key": "naukri", "label": "Naukri.com", "login_url": "https://www.naukri.com/nlogin/login"}],
+                [{"key": "naukri", "label": "Naukri.com", "login_url": "https://www.naukri.com/nlogin/login", "domains": ("naukri.com",)}],
                 user_email="nishantupadhya567@gmail.com",
             )
         self.assertTrue(res["ready"])
-        fake_worker._ensure_browser.assert_called_once()
-        m_ver.assert_called_once_with(fresh_page, fake_worker, self.db, portal_keys=["naukri"])
+        m_ver.assert_not_called()
+        self.assertNotIn("naukri", self.db.get_portal_verifications())
+
+        # wait_for_human must NOT exit prematurely when storage_state throws a transient exception
+        w = BrowserWorker.__new__(BrowserWorker)
+        w._lock = __import__("threading").Lock()
+        w._resume_event = __import__("threading").Event()
+        w._pending_login_tabs = __import__("queue").Queue()
+        w._stop_requested = False
+        w.status = {"state": "idle", "current_task": "", "message": "", "human_prompt": "", "progress": {"done": 0, "total": 0}}
+        fake_ctx = MagicMock()
+        fake_ctx.pages = [fake_page]
+        fake_ctx.storage_state.side_effect = RuntimeError("transient cdp busy")
+        w._context = fake_ctx
+        __import__("threading").Timer(0.9, w.resume_from_human).start()
+        t0 = __import__("time").monotonic()
+        ok_wait = w.wait_for_human("Waiting on login")
+        self.assertTrue(ok_wait)
+        self.assertGreaterEqual(__import__("time").monotonic() - t0, 0.7)
 
     def test_apna_live_auth_detects_token_cookies_and_localstorage(self) -> None:
         from app.human_browser import _inspect_live_portal_auth, get_saved_portal_logins
