@@ -1280,6 +1280,30 @@ class CopilotTests(unittest.TestCase):
         self.assertFalse(by_k["apna"]["logged_in"])
         self.assertFalse(by_k["glassdoor"]["logged_in"])
 
+        # Hirist, Cutshort, and Shine authenticated tokens/localStorage must verify True
+        with patch("app.human_browser.detect_human_gate", return_value=None), patch("app.human_browser.is_login_wall", return_value=None):
+            hirist_page = MagicMock()
+            hirist_page.url = "https://www.hirist.tech/my-jobs"
+            hirist_page.locator.return_value.inner_text.return_value = "Jobs"
+            hirist_page.context.cookies.return_value = [{"name": "hirist_seeker_enc", "value": "x" * 40}]
+            ok_h, _ = _inspect_live_portal_auth(hirist_page, "hirist")
+            self.assertTrue(ok_h)
+
+            cs_page = MagicMock()
+            cs_page.url = "https://cutshort.io/profile"
+            cs_page.locator.return_value.inner_text.return_value = "Cutshort"
+            cs_page.context.cookies.return_value = [{"name": "cutshort_authentication", "value": "tok_" + "y" * 20}]
+            ok_c, _ = _inspect_live_portal_auth(cs_page, "cutshort")
+            self.assertTrue(ok_c)
+
+            sh_page = MagicMock()
+            sh_page.url = "https://www.shine.com/myshine/mydashboard/"
+            sh_page.locator.return_value.inner_text.return_value = "Dashboard"
+            sh_page.context.cookies.return_value = [{"name": "sessionid", "value": "sess_" + "z" * 20}]
+            sh_page.evaluate.return_value = True
+            ok_s, _ = _inspect_live_portal_auth(sh_page, "shine")
+            self.assertTrue(ok_s)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -38,7 +38,7 @@ LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
     # Batch 1 (5 Core India + Social)
     {"key": "naukri", "label": "Naukri.com", "mode": "direct_apply", "login_url": "https://www.naukri.com/nlogin/login", "verify_url": "https://www.naukri.com/mnjuser/homepage", "domains": ("naukri.com",), "auth_names": ("nauk_at", "NKWAP", "nauk_sid"), "group": "batch1"},
     {"key": "linkedin", "label": "LinkedIn", "mode": "direct_apply", "login_url": "https://www.linkedin.com/login", "verify_url": "https://www.linkedin.com/feed/", "domains": ("linkedin.com",), "auth_names": ("li_at",), "group": "batch1"},
-    {"key": "hirist", "label": "Hirist.tech", "mode": "direct_apply", "login_url": "https://www.hirist.tech/", "verify_url": "https://www.hirist.tech/my-jobs", "domains": ("hirist.tech", "hirist.com"), "auth_names": (), "group": "batch1"},
+    {"key": "hirist", "label": "Hirist.tech", "mode": "direct_apply", "login_url": "https://www.hirist.tech/", "verify_url": "https://www.hirist.tech/my-jobs", "domains": ("hirist.tech", "hirist.com"), "auth_names": ("hirist_seeker_enc", "hirist_ck1", "chatsdktoken", "hirist_session"), "group": "batch1"},
     {"key": "instahyre", "label": "Instahyre", "mode": "direct_apply", "login_url": "https://www.instahyre.com/login/", "verify_url": "https://www.instahyre.com/candidate/opportunities/", "domains": ("instahyre.com",), "auth_names": ("sessionid",), "group": "batch1"},
     {"key": "cutshort", "label": "Cutshort", "mode": "direct_apply", "login_url": "https://cutshort.io/", "verify_url": "https://cutshort.io/profile", "domains": ("cutshort.io",), "auth_names": ("cutshort_authentication",), "group": "batch1"},
     # Batch 2 (5 Top Indian Boards + NextHire)
@@ -46,7 +46,7 @@ LOGIN_PORTAL_TARGETS: list[dict[str, Any]] = [
     {"key": "apna", "label": "Apna Jobs", "mode": "direct_apply", "login_url": "https://apna.co/login", "verify_url": "https://apna.co/", "domains": ("apna.co",), "auth_names": ("authToken", "refreshToken", "userId"), "group": "batch2"},
     {"key": "glassdoor", "label": "Glassdoor India", "mode": "captcha_gated", "login_url": "https://www.glassdoor.co.in/profile/login_input.htm", "verify_url": "https://www.glassdoor.co.in/member/home/index.htm", "domains": ("glassdoor.co.in", "glassdoor.com"), "auth_names": (), "group": "batch2"},
     {"key": "workindia", "label": "WorkIndia", "mode": "direct_apply", "login_url": "https://www.workindia.in/login/", "verify_url": "https://www.workindia.in/", "domains": ("workindia.in",), "auth_names": (), "group": "batch2"},
-    {"key": "shine", "label": "Shine.com", "mode": "direct_apply", "login_url": "https://www.shine.com/myshine/login/", "verify_url": "https://www.shine.com/myshine/mydashboard/", "domains": ("shine.com",), "auth_names": (), "group": "batch2"},
+    {"key": "shine", "label": "Shine.com", "mode": "direct_apply", "login_url": "https://www.shine.com/myshine/login/", "verify_url": "https://www.shine.com/myshine/mydashboard/", "domains": ("shine.com",), "auth_names": ("sessionid",), "group": "batch2"},
     # Batch 3 (5 Remote/Startup/IT Platforms)
     {"key": "uplers", "label": "Uplers", "mode": "direct_apply", "login_url": "https://platform.uplers.com/", "verify_url": "https://platform.uplers.com/", "domains": ("uplers.com",), "auth_names": (), "group": "batch3"},
     {"key": "snaphunt", "label": "Snaphunt", "mode": "direct_apply", "login_url": "https://www.snaphunt.com/jobseeker", "verify_url": "https://snaphunt.com/", "domains": ("snaphunt.com",), "auth_names": (), "group": "batch3"},
@@ -86,7 +86,7 @@ _NON_AUTH_EXACT_NAMES = {
     "l", "source", "hcdn", "gclb", "j", "ps", "test", "lang", "uniqueuserid", "msuid",
     "uuidab", "reghash", "city", "state", "clientid", "appversion", "puppeteer", "resmanexp",
     "expreco", "topempexp", "filter", "filtercat", "proxy_sessionid", "tawkconnectiontime",
-    "notice_behavior", "cssid", "cs_fe_uuid", "isjsloggedin", "howtort", "__obref", "gdid",
+    "notice_behavior", "cssid", "cs_fe_uuid", "isjsloggedin", "howtort", "__obref", "gdid", "asst", "fa-id", "indeedctk",
 }
 _FALSE_FLAG_VALUES = {"0", "false", "null", "undefined", "guest", "no"}
 
@@ -294,14 +294,7 @@ def _inspect_live_portal_auth(page: Page, portal_key: str) -> tuple[bool, str]:
     if portal_key == "shine" and "myshine/mydashboard" in url and not has_negative and not has_signin_cta:
         return True, "Shine dashboard confirmed live."
     if portal_key == "apna":
-        try:
-            apna_cookies = {
-                str(c.get("name") or "")
-                for c in page.context.cookies("https://apna.co")
-                if str(c.get("value") or "").strip()
-            }
-        except Exception:
-            apna_cookies = set()
+        apna_cookies = _context_cookie_map(page, ["https://apna.co"])
         try:
             apna_auth = bool(
                 page.evaluate(
@@ -310,8 +303,28 @@ def _inspect_live_portal_auth(page: Page, portal_key: str) -> tuple[bool, str]:
             )
         except Exception:
             apna_auth = False
-        if apna_auth or ("authToken" in apna_cookies and "userId" in apna_cookies):
+        if apna_auth or (len(apna_cookies.get("authToken", "")) >= 12 and len(apna_cookies.get("userId", "")) >= 2):
             return True, "Apna Jobs authenticated session confirmed live."
+    if portal_key == "hirist":
+        hirist_cookies = _context_cookie_map(page, ["https://www.hirist.com", "https://www.hirist.tech"])
+        if len(hirist_cookies.get("hirist_seeker_enc", "")) >= 20 or len(hirist_cookies.get("HIRIST_CK1", "")) >= 20:
+            return True, "Hirist.tech seeker session confirmed live."
+    if portal_key == "cutshort":
+        cs_cookies = _context_cookie_map(page, ["https://cutshort.io"])
+        if len(cs_cookies.get("cutshort_authentication", "")) >= 10:
+            return True, "Cutshort authenticated session confirmed live."
+    if portal_key == "shine":
+        shine_cookies = _context_cookie_map(page, ["https://www.shine.com"])
+        try:
+            shine_auth = bool(
+                page.evaluate(
+                    "() => { try { const ud = localStorage.getItem('userData'); const acc = localStorage.getItem('access'); const p = ud ? JSON.parse(ud) : {}; return Boolean((p && p.candidate_id) && acc && acc.length > 20); } catch { return false; } }"
+                )
+            )
+        except Exception:
+            shine_auth = False
+        if shine_auth and len(shine_cookies.get("sessionid", "")) >= 10:
+            return True, "Shine.com authenticated session confirmed live."
 
     if has_positive and not has_negative:
         return True, "Live authenticated session confirmed."
@@ -320,6 +333,21 @@ def _inspect_live_portal_auth(page: Page, portal_key: str) -> tuple[bool, str]:
     if has_positive:
         return True, "Account profile cues visible."
     return False, "No logged-in profile/logout indicator found."
+
+
+def _context_cookie_map(page: Page, urls: list[str]) -> dict[str, str]:
+    """Return {cookie_name: value} across target origins safely."""
+    out: dict[str, str] = {}
+    for u in urls:
+        try:
+            for c in page.context.cookies(u):
+                name = str(c.get("name") or "")
+                val = str(c.get("value") or "").strip()
+                if name and val:
+                    out[name] = val
+        except Exception:
+            continue
+    return out
 
 
 def verify_portal_logins(
@@ -343,19 +371,22 @@ def verify_portal_logins(
         verified = False
         reason = "Verification failed"
         try:
-            page.goto(verify_url, wait_until="domcontentloaded", timeout=22000)
+            page.goto(verify_url, wait_until="domcontentloaded", timeout=25000)
             human_delay(1.8, 2.6)
             verified, reason = _inspect_live_portal_auth(page, key)
             if not verified and "empty or blocked" in reason.lower():
                 human_delay(1.8, 2.4)
                 verified, reason = _inspect_live_portal_auth(page, key)
             if not verified and key == "naukri" and "empty or blocked" in reason.lower():
-                page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=22000)
+                page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=25000)
                 human_delay(2.0, 2.8)
                 verified, reason = _inspect_live_portal_auth(page, key)
         except Exception as exc:
-            verified = False
-            reason = f"Load timeout/error: {str(exc).splitlines()[0][:100]}"
+            if "timeout" in str(exc).lower():
+                verified, reason = _inspect_live_portal_auth(page, key)
+            else:
+                verified = False
+                reason = f"Load timeout/error: {str(exc).splitlines()[0][:100]}"
 
         if db is not None and hasattr(db, "set_portal_verification"):
             db.set_portal_verification(key, verified, reason)

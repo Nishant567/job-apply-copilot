@@ -521,7 +521,7 @@ function renderLoginHub() {
       if (item.verified === true) {
         badge = `<span class="badge badge-success">Verified Live</span>`;
       } else if (item.logged_in) {
-        badge = `<span class="badge badge-accent">Cookie Only</span>`;
+        badge = `<span class="badge badge-accent">Session Saved</span>`;
       }
       const modeMap = {
         direct_apply: "Auto-Apply",
