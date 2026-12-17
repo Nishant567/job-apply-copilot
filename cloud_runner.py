@@ -256,7 +256,7 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
         from playwright.sync_api import sync_playwright
         from playwright_stealth import Stealth
         from app.config import PLATFORM_DAILY_LIMITS
-        from app.human_browser import get_saved_portal_logins
+        from app.human_browser import decode_storage_state_b64, get_saved_portal_logins
         from app.linkedin_engine import (
             run_linkedin_daily_batch,
             search_linkedin_hiring_posts,
@@ -267,7 +267,7 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
         return {"ran": False, "reason": f"Playwright unavailable: {exc}"}
 
     session_file = DATA_DIR / "cloud_session.json"
-    session_file.write_bytes(base64.b64decode(session_b64))
+    session_file.write_bytes(decode_storage_state_b64(session_b64))
 
     adapter = CloudWorkerAdapter()
     portal_summary: dict[str, Any] = {}

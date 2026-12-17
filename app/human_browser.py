@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import os
 import queue
@@ -663,6 +664,64 @@ def is_login_wall(page: Page) -> str | None:
     return None
 
 
+_CLOUD_COOKIE_DOMAINS = (
+    "naukri",
+    "linkedin",
+    "hirist",
+    "instahyre",
+    "cutshort",
+    "apna",
+    "shine",
+    "foundit",
+    "indeed",
+    "glassdoor",
+    "workindia",
+    "timesjobs",
+    "wellfound",
+    "weekday",
+    "uplers",
+    "snaphunt",
+    "naukrigulf",
+    "gulftalent",
+    "jobrapido",
+    "nexthire",
+    "weworkremotely",
+    "welcometothejungle",
+    "ycombinator",
+    "himalayas",
+    "google",
+    "instagram",
+    "github",
+    "angel.co",
+)
+
+
+def encode_storage_state_b64(raw_bytes: bytes, max_plain_b64_bytes: int = 44000) -> str:
+    """Encode Playwright storage_state JSON compactly (gzb64: when large) for 48 KB GitHub Secrets."""
+    plain_b64 = base64.b64encode(raw_bytes).decode("ascii")
+    if len(plain_b64) <= max_plain_b64_bytes:
+        return plain_b64
+    payload = json.loads(raw_bytes.decode("utf-8"))
+    cookies = payload.get("cookies") or []
+    kept = [
+        c for c in cookies
+        if any(dom in str(c.get("domain") or "").lower() for dom in _CLOUD_COOKIE_DOMAINS)
+    ]
+    compact_payload = {"cookies": kept or cookies, "origins": payload.get("origins") or []}
+    compact_bytes = json.dumps(compact_payload, separators=(",", ":")).encode("utf-8")
+    compressed = gzip.compress(compact_bytes, compresslevel=9)
+    return "gzb64:" + base64.b64encode(compressed).decode("ascii")
+
+
+def decode_storage_state_b64(session_b64: str) -> bytes:
+    """Decode plain base64 or gzb64: Playwright storage_state payload into UTF-8 JSON bytes."""
+    text = (session_b64 or "").strip()
+    if text.startswith("gzb64:"):
+        compressed = base64.b64decode(text[len("gzb64:"):].strip())
+        return gzip.decompress(compressed)
+    return base64.b64decode(text)
+
+
 class BrowserWorker:
     """Single-thread owner of Playwright persistent Chrome context and task execution."""
 
@@ -841,12 +900,14 @@ class BrowserWorker:
     def export_storage_state_b64(self) -> str:
         """Export current persistent browser cookies/session safely from BrowserWorker thread."""
         state_file = DATA_DIR / "cloud_session.json"
+        tmp_file = DATA_DIR / "cloud_session.tmp.json"
         done_evt = threading.Event()
         err_box: list[str] = []
 
         def _do_export(page: Page, _worker: "BrowserWorker") -> dict[str, Any]:
             try:
-                page.context.storage_state(path=str(state_file))
+                page.context.storage_state(path=str(tmp_file))
+                os.replace(tmp_file, state_file)
                 return {"exported": True}
             except Exception as exc:
                 err_box.append(str(exc))
@@ -866,20 +927,22 @@ class BrowserWorker:
             evt.wait(timeout=12.0)
         if err_box:
             raise RuntimeError(err_box[0])
-        if not state_file.is_file():
+        if not state_file.is_file() or state_file.stat().st_size == 0:
             raise RuntimeError("Open Browser & Log In first (or click Resume if login tab is open), then export.")
-        return base64.b64encode(state_file.read_bytes()).decode("ascii")
+        return encode_storage_state_b64(state_file.read_bytes())
 
     def import_storage_state_b64(self, session_b64: str) -> int:
-        """Import base64 Playwright storage_state JSON into persistent profile & cloud_session.json."""
-        raw = base64.b64decode(session_b64.strip())
+        """Import base64 or gzb64: Playwright storage_state JSON into persistent profile & cloud_session.json."""
+        raw = decode_storage_state_b64(session_b64)
         payload = json.loads(raw.decode("utf-8"))
         cookies = payload.get("cookies") or []
         if not isinstance(cookies, list) or not cookies:
             raise ValueError("No cookies found inside session data.")
 
         state_file = DATA_DIR / "cloud_session.json"
-        state_file.write_bytes(raw)
+        tmp_file = DATA_DIR / "cloud_session.tmp.json"
+        tmp_file.write_bytes(raw)
+        os.replace(tmp_file, state_file)
 
         # If browser worker is idle, apply cookies immediately into persistent browser_profile
         with self._lock:

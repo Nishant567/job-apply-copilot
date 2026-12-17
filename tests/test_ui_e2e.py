@@ -77,7 +77,7 @@ class UiE2ETests(unittest.TestCase):
                     self.assertTrue(page.is_visible("#qa-trainer-card"))
                     page.fill("#qa-trainer-card input", "Yes")
                     page.click("button[data-action='save-qa']")
-                    page.wait_for_timeout(250)
+                    page.locator("#qa-trainer-card").wait_for(state="hidden", timeout=4000)
                     self.assertFalse(page.is_visible("#qa-trainer-card"))
                     page.click("#tab-gmail")
 

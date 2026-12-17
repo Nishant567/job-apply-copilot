@@ -1304,6 +1304,29 @@ class CopilotTests(unittest.TestCase):
             ok_s, _ = _inspect_live_portal_auth(sh_page, "shine")
             self.assertTrue(ok_s)
 
+    def test_compact_gzb64_session_encode_decode(self) -> None:
+        from app.human_browser import decode_storage_state_b64, encode_storage_state_b64
+
+        payload = {
+            "cookies": [
+                {"name": f"li_at_{i}", "value": "v" * 220, "domain": ".linkedin.com", "path": "/"}
+                for i in range(180)
+            ] + [
+                {"name": "ad_trk", "value": "x" * 220, "domain": ".doubleclick.net", "path": "/"}
+                for _ in range(30)
+            ],
+            "origins": [{"origin": "https://apna.co", "localStorage": [{"name": "authToken", "value": "tok"}]}],
+        }
+        raw = json.dumps(payload).encode("utf-8")
+        encoded = encode_storage_state_b64(raw, max_plain_b64_bytes=1000)
+        self.assertTrue(encoded.startswith("gzb64:"))
+        self.assertLess(len(encoded), 48000)
+
+        decoded = json.loads(decode_storage_state_b64(encoded).decode("utf-8"))
+        self.assertEqual(len(decoded["cookies"]), 180)
+        self.assertTrue(all(".linkedin.com" in c["domain"] for c in decoded["cookies"]))
+        self.assertEqual(decoded["origins"][0]["origin"], "https://apna.co")
+
 
 if __name__ == "__main__":
     unittest.main()
