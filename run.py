@@ -21,6 +21,21 @@ def main() -> None:
     from app.db import Database
     from app.server import AppState
     import os
+    import socket
+
+    # Always keep daily 10:00 AM IST autopilot active unless caller explicitly disables it
+    os.environ.setdefault("ENABLE_CLOUD_SCHEDULER", "true")
+    url = f"http://{args.host}:{args.port}"
+
+    # Exit cleanly if dashboard is already running (safe for Windows Task Scheduler / Startup)
+    try:
+        with socket.create_connection((args.host, args.port), timeout=1.5):
+            print(f"Job Apply Copilot already running at {url}")
+            if not args.no_browser:
+                webbrowser.open(url)
+            return
+    except OSError:
+        pass
 
     db = Database()
     env_updates = {}
@@ -34,7 +49,6 @@ def main() -> None:
 
     state = AppState(db=db, access_pin=args.pin or None)
     server = run_server(host=args.host, port=args.port, state=state)
-    url = f"http://{args.host}:{args.port}"
     print(f"Job Apply Copilot running at {url}")
 
     if not args.no_browser:

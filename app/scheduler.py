@@ -60,7 +60,12 @@ class DailyCloudScheduler:
         from cloud_runner import fetch_public_matching_jobs, send_daily_summary_email
         from app.config import PLATFORM_DAILY_LIMITS
         from app.contact_harvester import harvest_public_web_contacts, harvest_via_google_browser
-        from app.gmail_engine import compute_human_email_delay, dispatch_single_email, queue_due_followups
+        from app.gmail_engine import (
+            compute_human_email_delay,
+            dispatch_single_email,
+            prepare_daily_email_candidates,
+            queue_due_followups,
+        )
         from app.human_browser import get_saved_portal_logins
         from app.linkedin_engine import run_linkedin_daily_batch, search_linkedin_hiring_posts, search_linkedin_people
         from app.naukri_engine import refresh_naukri_profile, run_naukri_daily_batch
@@ -148,58 +153,12 @@ class DailyCloudScheduler:
 
         if os.environ.get("RUN_BROWSER_IN_SCHEDULER", "true").lower() in ("1", "true", "yes"):
             if self.worker.submit("Scheduled Daily Cloud Run", _cloud_browser_job):
-                done_evt.wait(timeout=600)
+                done_evt.wait(timeout=1800)
 
         queue_due_followups(self.db, days_wait=4, max_followups=3)
-        # Promote any pending_review HR emails tied to high-match roles or auto-harvest top-up up to daily Gmail cap
-        min_score = int(profile.get("min_naukri_match_score") or 60)
         usage = self.db.get_daily_usage()
         remaining = usage["gmail"]["remaining"]
-        approved_now = [e for e in self.db.list_emails(limit=80) if e["status"] == "approved"]
-        if len(approved_now) < remaining:
-            # Auto-promote public-feed HR emails discovered during run or existing pending_review leads
-            for item in high_matches:
-                if len(approved_now) >= remaining:
-                    break
-                hm_email = (item.get("hr_email") or "").strip()
-                if hm_email and not self.db.is_company_or_hr_on_cooldown(company=item.get("company", ""), recipient_email=hm_email, days=30):
-                    from app.personalizer import compose_human_email
-                    subj, body = compose_human_email(
-                        profile,
-                        recipient_name="",
-                        company=item.get("company", ""),
-                        role_title=item.get("title", ""),
-                        matched_skills=[],
-                    )
-                    eid = self.db.add_email_item(
-                        {
-                            "recipient_email": hm_email,
-                            "company": item.get("company", ""),
-                            "role_title": item.get("title", ""),
-                            "subject": subj,
-                            "body": body,
-                            "attachment_path": profile.get("resume_path", ""),
-                            "status": "approved",
-                        }
-                    )
-                    if eid:
-                        approved_now.append({"id": eid, "status": "approved"})
-
-            jobs_by_id = {int(j["id"]): j for j in self.db.list_jobs(limit=250)}
-            for e in self.db.list_emails(limit=100):
-                if len(approved_now) >= remaining:
-                    break
-                if e["status"] == "pending_review" and e.get("recipient_email"):
-                    linked_score = int((jobs_by_id.get(int(e.get("job_id") or 0)) or {}).get("match_score") or min_score)
-                    if linked_score >= min_score:
-                        self.db.update_email(int(e["id"]), {"status": "approved"})
-                        e["status"] = "approved"
-                        approved_now.append(e)
-
-        candidates = [
-            e for e in self.db.list_emails(limit=80)
-            if e["status"] == "approved"
-        ][:remaining]
+        candidates = prepare_daily_email_candidates(self.db, profile, high_matches, remaining)
 
         sent_count = 0
         sent_details: list[str] = []

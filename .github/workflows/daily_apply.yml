@@ -2,11 +2,12 @@ name: Daily 24x7 Job Apply Runner
 
 on:
   schedule:
-    # Off-peak staggered slots around 09:41 AM - 12:43 PM IST (once-daily guard prevents duplicate runs)
+    # Off-peak staggered slots around 09:41 AM - 03:47 PM IST (once-daily guard prevents duplicate runs)
     - cron: "11 4 * * *"
     - cron: "41 4 * * *"
     - cron: "19 5 * * *"
     - cron: "23 7 * * *"
+    - cron: "17 10 * * *"
   workflow_dispatch:
 
 permissions:

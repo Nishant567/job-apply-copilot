@@ -1327,6 +1327,44 @@ class CopilotTests(unittest.TestCase):
         self.assertTrue(all(".linkedin.com" in c["domain"] for c in decoded["cookies"]))
         self.assertEqual(decoded["origins"][0]["origin"], "https://apna.co")
 
+    def test_prepare_daily_email_candidates_promotes_high_match_within_quota(self) -> None:
+        from app.gmail_engine import prepare_daily_email_candidates
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "test.db")
+            profile = db.update_profile({"min_naukri_match_score": 60, "resume_path": ""})
+            jid = db.upsert_job(
+                {
+                    "source": "naukri",
+                    "title": "ASP.NET Core Dev",
+                    "company": "PromotedCo",
+                    "location": "Remote",
+                    "match_score": 85,
+                    "job_url": "https://example.com/j/promoted",
+                    "status": "discovered",
+                }
+            )
+            db.add_email_item(
+                {
+                    "job_id": jid,
+                    "recipient_email": "hr@promotedco.com",
+                    "company": "PromotedCo",
+                    "role_title": "ASP.NET Core Dev",
+                    "subject": "Subj",
+                    "body": "Body",
+                    "status": "pending_review",
+                }
+            )
+            cands = prepare_daily_email_candidates(
+                db,
+                profile,
+                [{"company": "FeedCo", "title": ".NET Engineer", "hr_email": "jobs@feedco.com"}],
+                remaining=5,
+            )
+            emails = {c["recipient_email"] for c in cands}
+            self.assertIn("hr@promotedco.com", emails)
+            self.assertIn("jobs@feedco.com", emails)
+
 
 if __name__ == "__main__":
     unittest.main()

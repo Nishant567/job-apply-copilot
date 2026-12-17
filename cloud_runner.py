@@ -28,7 +28,12 @@ from bs4 import BeautifulSoup
 from app.config import DATA_DIR, RESUMES_DIR, ensure_directories
 from app.contact_harvester import build_google_search_url, build_harvest_queries, harvest_public_web_contacts
 from app.db import Database
-from app.gmail_engine import compute_human_email_delay, dispatch_single_email, queue_due_followups
+from app.gmail_engine import (
+    compute_human_email_delay,
+    dispatch_single_email,
+    prepare_daily_email_candidates,
+    queue_due_followups,
+)
 from app.linkedin_engine import build_linkedin_hiring_posts_url, build_linkedin_people_url
 from app.naukri_engine import build_naukri_search_url
 from app.personalizer import compose_human_email, compute_job_match, extract_hr_emails, is_preferred_geo
@@ -472,6 +477,7 @@ def run_daily_cloud_cycle(
         if already:
             return {"skipped": True, "reason": f"Already ran today ({today_ist})", "sent_count": 0}
     profile = _hydrate_profile_from_env(database)
+    database.archive_stale_jobs(days=21)
 
     if skip_feeds:
         high_matches, feed_counts = [], {}
@@ -488,10 +494,7 @@ def run_daily_cloud_cycle(
     queue_due_followups(database, days_wait=4, max_followups=3)
     usage = database.get_daily_usage()
     remaining = usage["gmail"]["remaining"]
-    candidates = [
-        e for e in database.list_emails(limit=50)
-        if e["status"] == "approved"
-    ][:remaining]
+    candidates = prepare_daily_email_candidates(database, profile, high_matches, remaining)
 
     sent_count = 0
     sent_details: list[str] = []

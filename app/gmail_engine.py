@@ -15,7 +15,7 @@ from typing import Any
 
 from .config import EMAIL_DELAY_RANGE, RESUMES_DIR
 from .db import Database, now_local_str
-from .personalizer import compose_followup_email
+from .personalizer import compose_followup_email, compose_human_email
 
 
 def check_gmail_cli_available() -> bool:
@@ -299,3 +299,60 @@ def queue_due_followups(db: Database, days_wait: int = 4, max_followups: int = 3
     if queued:
         db.log_activity("gmail", "Queued 4-day follow-ups", "info", f"{queued} follow-up email(s) prepared")
     return queued
+
+
+def prepare_daily_email_candidates(
+    db: Database,
+    profile: dict[str, Any],
+    high_matches: list[dict[str, Any]],
+    remaining: int,
+) -> list[dict[str, Any]]:
+    """Return up to `remaining` approved Gmail candidates, promoting high-match leads safely."""
+    if remaining <= 0:
+        return []
+    min_score = int(profile.get("min_naukri_match_score") or 60)
+    approved_now = [e for e in db.list_emails(limit=80) if e["status"] == "approved"]
+
+    if len(approved_now) < remaining:
+        for item in high_matches:
+            if len(approved_now) >= remaining:
+                break
+            hm_email = (item.get("hr_email") or "").strip()
+            if not hm_email:
+                continue
+            if db.is_company_or_hr_on_cooldown(company=item.get("company", ""), recipient_email=hm_email, days=30):
+                continue
+            subj, body = compose_human_email(
+                profile,
+                recipient_name="",
+                company=item.get("company", ""),
+                role_title=item.get("title", ""),
+                matched_skills=[],
+            )
+            eid = db.add_email_item(
+                {
+                    "recipient_email": hm_email,
+                    "company": item.get("company", ""),
+                    "role_title": item.get("title", ""),
+                    "subject": subj,
+                    "body": body,
+                    "attachment_path": profile.get("resume_path", ""),
+                    "status": "approved",
+                }
+            )
+            if eid:
+                approved_now.append({"id": eid, "status": "approved"})
+
+        jobs_by_id = {int(j["id"]): j for j in db.list_jobs(limit=250)}
+        for e in db.list_emails(limit=100):
+            if len(approved_now) >= remaining:
+                break
+            if e["status"] == "pending_review" and e.get("recipient_email"):
+                linked_score = int((jobs_by_id.get(int(e.get("job_id") or 0)) or {}).get("match_score") or 0)
+                if linked_score >= min_score and not db.is_company_or_hr_on_cooldown(
+                    company=e.get("company", ""), recipient_email=e["recipient_email"], days=30
+                ):
+                    db.update_email(int(e["id"]), {"status": "approved"})
+                    approved_now.append(e)
+
+    return [e for e in db.list_emails(limit=80) if e["status"] == "approved"][:remaining]
