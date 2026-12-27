@@ -22,6 +22,6 @@ Then open `http://127.0.0.1:8765` in your browser.
 ## Daily Workflow
 1. **Profile & Resume tab**: Fill your Name, Gmail, Target Role, Tech Stack, Experience, Notice Period, CTC, Locations, and upload your Resume PDF.
 2. **Open Browser & Log In**: Opens a persistent Chrome window so you sign into Naukri and LinkedIn once.
-3. **Gmail Apply (10/Day)**: Add HR/Recruiter emails or auto-collect them from job descriptions, review personalized emails, and click **Send Today's 10 Gmail Applies** (paced 35–85 seconds apart).
-4. **Naukri & Company Sites**: Search matching jobs scored against your tech stack, and apply at a human pace (auto-filling common fields on external career sites and pausing cleanly whenever login, OTP, or CAPTCHA needs your input).
-5. **LinkedIn Top 10 People**: Discover top recruiters, hiring managers, and engineering leads, customize their unique referral/vacancy message, and send up to 10/day with human delays.
+3. **Gmail Apply**: Add HR/recruiter emails or collect them from job descriptions, review personalized emails, and run the approved queue. Daily sends stop one below the configured cap (for a cap of 10, the target is 9), paced 35–85 seconds apart.
+4. **Naukri & Company Sites**: Search matching jobs scored against your tech stack. External forms are filled from saved profile data and submitted when required fields validate; unknown required questions, login, OTP, or CAPTCHA pause for your input.
+5. **LinkedIn Outreach**: Discover recruiters, hiring managers, and engineering leads, customize their referral/vacancy message, and send up to one below the configured daily cap with human delays.

@@ -122,6 +122,14 @@ class DailyCloudScheduler:
                     and s["key"] in PLATFORM_DAILY_LIMITS
                     and s["key"] != "naukri"
                 ]
+                available_sources = {
+                    job.get("source") for job in self.db.list_jobs(limit=400)
+                    if job.get("status") in ("discovered", "queued")
+                }
+                active_portals.extend(
+                    source for source in ("remotive", "remoteok", "arbeitnow", "himalayas", "weworkremotely", "jobicy")
+                    if source in available_sources and source not in active_portals
+                )
                 mp_app = (
                     run_multiplatform_daily_batch(page, proxy, self.db, platforms=active_portals)  # type: ignore[arg-type]
                     if active_portals
@@ -158,9 +166,11 @@ class DailyCloudScheduler:
         queue_due_followups(self.db, days_wait=4, max_followups=3)
         usage = self.db.get_daily_usage()
         remaining = usage["gmail"]["remaining"]
-        candidates = prepare_daily_email_candidates(self.db, profile, high_matches, remaining)
+        target = max(0, remaining - 1)
+        candidates = prepare_daily_email_candidates(self.db, profile, high_matches, target)
 
         sent_count = 0
+        send_failures = 0
         sent_details: list[str] = []
         errors: list[str] = []
         for idx, item in enumerate(candidates):
@@ -169,6 +179,7 @@ class DailyCloudScheduler:
                 sent_count += 1
                 sent_details.append(f"{item['recipient_email']} ({item.get('company') or item.get('role_title')})")
             else:
+                send_failures += 1
                 errors.append(res.get("error") or f"Failed {item['recipient_email']}")
             if idx < len(candidates) - 1:
                 time.sleep(compute_human_email_delay())
@@ -188,15 +199,23 @@ class DailyCloudScheduler:
         send_daily_summary_email(
             profile, sent_count, sent_details, high_matches, feed_counts, errors, portal_report, harvest_report
         )
+        if send_failures:
+            run_status = "partial" if sent_count else "failed"
+        else:
+            run_status = "success" if sent_count else "no_eligible_emails"
         self.db.log_activity(
             "cloud_scheduler",
             "Daily Cloud Scheduler Run",
-            "success",
-            f"{today_ist} | sent={sent_count}, matches={len(high_matches)}",
+            run_status,
+            f"{today_ist} | sent={sent_count}, matches={len(high_matches)}, eligible_emails={len(candidates)}, errors={len(errors)}",
         )
         result = {
             "sent_count": sent_count,
             "high_matches": len(high_matches),
+            "eligible_emails": len(candidates),
+            "send_failures": send_failures,
+            "status": run_status,
+            "errors": errors,
             "portal_report": portal_report,
         }
         self.status["last_result"] = result
@@ -209,7 +228,7 @@ class DailyCloudScheduler:
             already_logged = any(
                 lg.get("channel") == "cloud_scheduler"
                 and lg.get("action") == "Daily Cloud Scheduler Run"
-                and lg.get("status") == "success"
+                and lg.get("status") in ("success", "no_eligible_emails")
                 and str(lg.get("details") or "").startswith(today_str)
                 for lg in self.db.list_logs(limit=40)
             )

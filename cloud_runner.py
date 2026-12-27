@@ -5,7 +5,7 @@ Designed for GitHub Actions cron, Render cron, or any always-on cloud container:
 2. If CLOUD_SESSION_B64 is provided, opens headless Chromium with your saved session to scan
    Naukri, Indeed, WorkIndia, Hirist, Shine, Foundit, NaukriGulf & LinkedIn Hiring Posts +
    Connections/Followers (safely skipping any portal that asks for OTP/CAPTCHA, never hanging).
-3. Sends up to 10 personalized Gmail applications/day with Resume PDF attached (SMTP App Password).
+3. Sends personalized Gmail applications up to one below the configured daily cap with the Resume PDF attached (SMTP App Password).
 4. Sends a complete 3-section Daily Summary Email (Gmail + Job Sites + LinkedIn) to your inbox.
 """
 
@@ -303,6 +303,14 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
                 for s in get_saved_portal_logins(db=db)
                 if s.get("logged_in") and s["key"] in PLATFORM_DAILY_LIMITS
             ] or ["naukri", "shine", "cutshort", "hirist", "foundit", "naukrigulf"]
+            available_sources = {
+                job.get("source") for job in db.list_jobs(limit=400)
+                if job.get("status") in ("discovered", "queued")
+            }
+            logged_in_apply_portals.extend(
+                source for source in ("remotive", "remoteok", "arbeitnow", "himalayas", "weworkremotely", "jobicy")
+                if source in available_sources and source not in logged_in_apply_portals
+            )
             portal_applied = run_multiplatform_daily_batch(
                 page,
                 adapter,  # type: ignore[arg-type]
@@ -470,7 +478,7 @@ def run_daily_cloud_cycle(
         already = any(
             lg.get("channel") == "cloud_runner"
             and lg.get("action") == "Daily Cloud Cycle"
-            and lg.get("status") == "success"
+            and lg.get("status") in ("success", "no_eligible_emails")
             and str(lg.get("details") or "").startswith(today_ist)
             for lg in database.list_logs(limit=40)
         )
@@ -494,9 +502,11 @@ def run_daily_cloud_cycle(
     queue_due_followups(database, days_wait=4, max_followups=3)
     usage = database.get_daily_usage()
     remaining = usage["gmail"]["remaining"]
-    candidates = prepare_daily_email_candidates(database, profile, high_matches, remaining)
+    target = max(0, remaining - 1)
+    candidates = prepare_daily_email_candidates(database, profile, high_matches, target)
 
     sent_count = 0
+    send_failures = 0
     sent_details: list[str] = []
     errors: list[str] = []
     for idx, item in enumerate(candidates):
@@ -505,6 +515,7 @@ def run_daily_cloud_cycle(
             sent_count += 1
             sent_details.append(f"{item['recipient_email']} ({item.get('company') or item.get('role_title')})")
         else:
+            send_failures += 1
             errors.append(res.get("error") or f"Failed {item['recipient_email']}")
         if idx < len(candidates) - 1 and not no_delay:
             time.sleep(compute_human_email_delay())
@@ -515,15 +526,22 @@ def run_daily_cloud_cycle(
             profile, sent_count, sent_details, high_matches, feed_counts, errors, portal_report, harvest_report
         )
 
+    if send_failures:
+        run_status = "partial" if sent_count else "failed"
+    else:
+        run_status = "success" if sent_count else "no_eligible_emails"
     database.log_activity(
         "cloud_runner",
         "Daily Cloud Cycle",
-        "success",
-        f"{today_ist} | sent={sent_count}, matches={len(high_matches)}",
+        run_status,
+        f"{today_ist} | sent={sent_count}, matches={len(high_matches)}, eligible_emails={len(candidates)}, errors={len(errors)}",
     )
 
     return {
         "sent_count": sent_count,
+        "eligible_emails": len(candidates),
+        "send_failures": send_failures,
+        "status": run_status,
         "high_matches_found": len(high_matches),
         "feed_counts": feed_counts,
         "harvest_report": {

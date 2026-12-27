@@ -42,6 +42,10 @@ PLATFORM_DAILY_LIMITS: dict[str, int] = {
     "welcometothejungle": 6,
     "ycombinator": 6,
     "himalayas": 6,
+    # Public job feeds with employer-hosted application links.
+    "remotive": 8,
+    "remoteok": 8,
+    "arbeitnow": 8,
 }
 
 # Human-like delay ranges (seconds)

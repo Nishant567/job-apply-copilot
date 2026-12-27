@@ -22,7 +22,9 @@ from .human_browser import (
 )
 from .naukri_engine import (
     _autofill_external_company_form,
-    _collect_unfilled_form_questions,
+    _collect_required_form_issues,
+    _is_external_application_confirmed,
+    _submit_completed_external_form,
     _try_answer_naukri_chatbot,
     search_naukri_jobs,
 )
@@ -396,12 +398,6 @@ def search_platform_jobs(
         return {"found": 0, "skipped": True, "error": msg}
     human_delay(2.0, 3.8)
 
-    expired = is_job_expired_or_closed(page)
-    if expired:
-        db.update_job_status(job_id, "expired", expired)
-        db.log_activity(source, f"Archived expired job: {job['title']}", "info", expired)
-        return {"ok": False, "expired": True}
-
     gate = detect_human_gate(page)
     if gate:
         if skip_on_gate:
@@ -619,7 +615,8 @@ def search_all_platforms(
         "naukrigulf", "gulftalent", "wellfound", "weekday", "indeed", "jobrapido",
         "weworkremotely", "welcometothejungle", "ycombinator", "himalayas",
     ]
-    targets = platforms or [k for k in default_order if k in PLATFORM_DAILY_LIMITS]
+    requested = platforms or default_order
+    targets = [key for key in requested if key in PLATFORM_SPECS]
     summary: dict[str, int] = {}
     for key in targets:
         if worker.should_stop():
@@ -672,8 +669,8 @@ def apply_platform_job(
     portal_label = spec.label if spec else source
     usage = db.get_daily_usage()
     portal_stat = usage["portals"].get(source)
-    if portal_stat and portal_stat["remaining"] <= 0:
-        return {"ok": False, "error": f"Daily limit reached for {source} ({portal_stat['limit']}/day)."}
+    if portal_stat and portal_stat["remaining"] <= 1:
+        return {"ok": False, "error": f"Daily target reached for {source} ({max(0, portal_stat['limit'] - 1)} of {portal_stat['limit']}/day)."}
 
     profile = db.get_profile()
     worker.set_progress(0, 1, f"Opening {job['title']} ({portal_label})...")
@@ -698,7 +695,11 @@ def apply_platform_job(
             return {"ok": False, "gate": True, "stopped": bool(worker.should_stop())}
 
     login_err = is_login_wall(page)
+    is_external_feed = source in {"remotive", "remoteok", "arbeitnow", "himalayas", "weworkremotely", "jobicy"}
     if login_err:
+        if is_external_feed:
+            db.update_job_status(job_id, "needs_human", f"Employer site requires account/login ({login_err})")
+            return {"ok": False, "needs_human": True, "error": login_err}
         db.set_portal_verification(source, False, login_err)
         db.log_activity("session_alert", f"{portal_label} login required", "warn", login_err)
         db.update_job_status(job_id, "needs_human", login_err)
@@ -785,7 +786,8 @@ def apply_platform_job(
 
     # 2. Check inline/modal confirmation (e.g., 1-click Apply when logged in)
     if _is_portal_apply_confirmed(target_page):
-        db.set_portal_verification(source, True, f"Verified active session on {portal_label}")
+        if source in PLATFORM_SPECS:
+            db.set_portal_verification(source, True, f"Verified active session on {portal_label}")
         db.update_job_status(job_id, "applied", f"Applied cleanly on {portal_label}")
         db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
         return {"ok": True, "status": "applied"}
@@ -793,23 +795,34 @@ def apply_platform_job(
     # 3. Handle quick chatbot/form if modal or external ATS opened
     _, unanswered_q = _try_answer_naukri_chatbot(target_page, profile, db=db, job=job)
     if _is_portal_apply_confirmed(target_page):
-        db.set_portal_verification(source, True, f"Verified active session on {portal_label}")
+        if source in PLATFORM_SPECS:
+            db.set_portal_verification(source, True, f"Verified active session on {portal_label}")
         db.update_job_status(job_id, "applied", f"Applied via {portal_label} after Q&A")
         db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
         return {"ok": True, "status": "applied"}
 
     filled = _autofill_external_company_form(target_page, profile, db=db)
-    missing_qs = _collect_unfilled_form_questions(target_page)
+    missing_qs = _collect_required_form_issues(target_page)
     for mq in missing_qs[:5]:
         db.record_missing_question(source, job.get("company", ""), job.get("title", ""), target_page.url or job.get("job_url", ""), mq)
     if unanswered_q:
         db.record_missing_question(source, job.get("company", ""), job.get("title", ""), target_page.url or job.get("job_url", ""), unanswered_q)
+
+    submitted, submit_note = _submit_completed_external_form(target_page)
+    if _is_external_application_confirmed(target_page):
+        if source in PLATFORM_SPECS:
+            db.set_portal_verification(source, True, f"Application confirmed on {portal_label}")
+        db.update_job_status(job_id, "applied", f"Application confirmed on {portal_label}")
+        db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
+        return {"ok": True, "status": "applied", "mode": "company_site"}
 
     note_parts = [f"Auto-filled {filled} fields"]
     if missing_qs:
         note_parts.append(f"Unfilled: {', '.join(missing_qs[:4])}")
     if unanswered_q:
         note_parts.append(f"Question: {unanswered_q[:100]}")
+    if submitted:
+        note_parts.append(submit_note)
     note = " | ".join(note_parts)
     db.update_job_status(job_id, "needs_human", note)
 
@@ -817,9 +830,12 @@ def apply_platform_job(
         f"{portal_label}: {job['title']} ({note}). Complete/Submit in browser, then click Resume."
     )
     if proceed:
-        db.update_job_status(job_id, "applied", f"Applied on {portal_label}")
-        db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
-        return {"ok": True, "status": "applied"}
+        if _is_external_application_confirmed(target_page):
+            db.update_job_status(job_id, "applied", f"Application confirmed on {portal_label}")
+            db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
+            return {"ok": True, "status": "applied"}
+        db.update_job_status(job_id, "needs_human", "User resumed, but no application confirmation was detected")
+        return {"ok": False, "needs_human": True, "error": "No application confirmation was detected after resume."}
     return {"ok": False, "stopped": bool(worker.should_stop()), "needs_human": True}
 
 
@@ -860,14 +876,15 @@ def run_multiplatform_daily_batch(
         if worker.should_stop() or src in blocked_sources:
             continue
         rem = usage["portals"].get(src, {}).get("remaining", 0)
-        if rem <= 0:
+        target = max(0, rem - 1)
+        if target <= 0:
             continue
-        min_goal = max(1, rem - 1)  # Guarantee e.g. >=7/8 on 8-cap portals & >=5/6 on 6-cap portals
+        min_goal = target
         src_applied = 0
         tried_ids: set[int] = set()
         searched_fresh = False
 
-        while src_applied < rem and not worker.should_stop() and src not in blocked_sources:
+        while src_applied < target and not worker.should_stop() and src not in blocked_sources:
             pool = _gather_for(src, min_score, tried_ids)
             if not pool and src_applied < min_goal and not searched_fresh and src != "naukri":
                 searched_fresh = True
@@ -879,7 +896,7 @@ def run_multiplatform_daily_batch(
                 break
 
             for job in pool:
-                if src_applied >= rem or worker.should_stop():
+                if src_applied >= target or worker.should_stop():
                     break
                 jid = int(job["id"])
                 tried_ids.add(jid)
@@ -891,7 +908,7 @@ def run_multiplatform_daily_batch(
                     applied_count += 1
                     src_applied += 1
                     per_source_count[src] = src_applied
-                    if src_applied < rem and not worker.should_stop():
+                    if src_applied < target and not worker.should_stop():
                         human_delay(*NAUKRI_DELAY_RANGE)
                 elif res.get("login_required") or res.get("gate"):
                     # Anti-ban circuit breaker: stop retrying logged-out/gated portal

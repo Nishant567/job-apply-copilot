@@ -80,6 +80,7 @@ def build_harvest_queries(
         "hirist": [
             f'site:hirist.tech {tech_kw} {loc}',
             f'site:hirist.tech hiring dotnet (noida OR gurgaon OR remote) "send resume" OR "@gmail.com"',
+            f'("asp.net core" OR "dotnet developer") ("send resume" OR "share resume" OR "share cv") ("@gmail.com" OR "hr@" OR "careers@") (noida OR gurgaon OR delhi OR bengaluru OR hyderabad)',
         ],
         "apna": [
             f'site:apna.co {tech_kw} {loc}',
@@ -91,7 +92,8 @@ def build_harvest_queries(
         ],
         "linkedin": [
             f'site:linkedin.com/posts hiring {tech_kw} (noida OR gurgaon OR remote) "@gmail.com"',
-            f'site:linkedin.com/posts hiring "asp.net" OR "dotnet" ("send resume" OR "hr@") (india OR gulf OR germany OR uk OR vietnam)',
+            f'site:linkedin.com/posts hiring "asp.net" OR "dotnet" ("send resume" OR "hr@" OR "careers@") (india OR gulf OR germany OR uk OR vietnam)',
+            f'("c# .net" OR ".net developer") ("send your resume" OR "mail your cv") ("@gmail.com" OR "hr@" OR "talent@") india',
         ],
         "instagram": [
             f'site:instagram.com/p/ hiring developer (noida OR gurgaon OR remote) "@gmail.com"',

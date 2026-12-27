@@ -163,10 +163,10 @@ def dispatch_single_email(
         return {"ok": False, "error": "Email item not found"}
 
     usage = db.get_daily_usage()
-    if usage["gmail"]["remaining"] <= 0:
+    if usage["gmail"]["remaining"] <= 1:
         return {
             "ok": False,
-            "error": f"Daily Gmail limit reached ({usage['gmail']['limit']}/day).",
+            "error": f"Daily Gmail limit reached (target {max(0, usage['gmail']['limit'] - 1)} of {usage['gmail']['limit']}/day).",
         }
 
     is_followup = str(item.get("subject") or "").lower().startswith("re:")
@@ -307,7 +307,7 @@ def prepare_daily_email_candidates(
     high_matches: list[dict[str, Any]],
     remaining: int,
 ) -> list[dict[str, Any]]:
-    """Return up to `remaining` approved Gmail candidates, promoting high-match leads safely."""
+    """Return up to the supplied Gmail target of approved candidates, promoting high-match leads safely."""
     if remaining <= 0:
         return []
     min_score = int(profile.get("min_naukri_match_score") or 60)

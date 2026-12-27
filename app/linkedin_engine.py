@@ -292,8 +292,8 @@ def send_single_linkedin_outreach(
         return {"ok": False, "error": "Contact not found"}
 
     usage = db.get_daily_usage()
-    if usage["linkedin"]["remaining"] <= 0:
-        return {"ok": False, "error": f"Daily LinkedIn limit reached ({usage['linkedin']['limit']}/day)."}
+    if usage["linkedin"]["remaining"] <= 1:
+        return {"ok": False, "error": f"Daily LinkedIn target reached ({max(0, usage['linkedin']['limit'] - 1)} of {usage['linkedin']['limit']}/day)."}
 
     worker.set_progress(0, 1, f"Visiting {contact['person_name']} on LinkedIn...")
     if not _ensure_linkedin_session(page, worker, contact["profile_url"], db=db):
@@ -389,13 +389,14 @@ def run_linkedin_daily_batch(
     db: Database,
     contact_ids: list[int] | None = None,
 ) -> dict[str, Any]:
-    """Send personalized LinkedIn outreach (>=6/7 daily goal) with automatic replenishment."""
+    """Send personalized LinkedIn outreach up to one below the daily cap, replenishing contacts."""
     usage = db.get_daily_usage()
     remaining = usage["linkedin"]["remaining"]
-    if remaining <= 0:
-        return {"sent": 0, "message": "Daily LinkedIn limit already reached."}
+    target = max(0, remaining - 1)
+    if target <= 0:
+        return {"sent": 0, "target": 0, "message": "Daily LinkedIn target reached (daily cap minus one)."}
 
-    min_goal = max(1, remaining - 1)  # Guarantee >= 6/7 when daily cap is 7
+    min_goal = target
     attempted_ids: set[int] = set()
     sent_count = 0
     login_blocked = False
@@ -420,7 +421,7 @@ def run_linkedin_daily_batch(
             key=lambda c: 0 if c.get("relationship") in ("connection", "follower") else 1,
         )
 
-    while sent_count < remaining and not worker.should_stop() and not login_blocked:
+    while sent_count < target and not worker.should_stop() and not login_blocked:
         pool = _collect_contacts()
         if not pool and sent_count < min_goal and not contact_ids and sweep_idx < len(sweep_audiences):
             aud = sweep_audiences[sweep_idx]
@@ -432,11 +433,11 @@ def run_linkedin_daily_batch(
             break
 
         for contact in pool:
-            if sent_count >= remaining or worker.should_stop():
+            if sent_count >= target or worker.should_stop():
                 break
             cid = int(contact["id"])
             attempted_ids.add(cid)
-            worker.set_progress(sent_count, remaining, f"LinkedIn ({sent_count}/{remaining}): {contact['person_name']}")
+            worker.set_progress(sent_count, target, f"LinkedIn ({sent_count}/{target}): {contact['person_name']}")
             res = send_single_linkedin_outreach(
                 page,
                 worker,
@@ -446,7 +447,7 @@ def run_linkedin_daily_batch(
             )
             if res.get("ok"):
                 sent_count += 1
-                if sent_count < remaining and not worker.should_stop():
+                if sent_count < target and not worker.should_stop():
                     human_delay(*LINKEDIN_DELAY_RANGE)
             elif res.get("login_required"):
                 login_blocked = True
@@ -455,7 +456,7 @@ def run_linkedin_daily_batch(
         if contact_ids:
             break
 
-    return {"sent": sent_count, "attempted": len(attempted_ids), "min_goal": min_goal, "login_required": login_blocked}
+    return {"sent": sent_count, "attempted": len(attempted_ids), "target": target, "login_required": login_blocked}
 
 
 def build_linkedin_hiring_posts_url(profile: dict[str, Any], custom_query: str = "") -> str:

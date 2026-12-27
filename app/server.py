@@ -594,14 +594,22 @@ def create_handler(state: AppState):
                         )
                     usage = state.db.get_daily_usage()
                     remaining = usage["gmail"]["remaining"]
-                    if remaining <= 0:
-                        return self._send_json({"ok": False, "error": "Daily 10 Gmail limit already reached."})
+                    target = max(0, remaining - 1)
+                    if target <= 0:
+                        return self._send_json({"ok": False, "error": "Daily Gmail target is reached (daily cap minus one)."})
                     candidates = [
-                        e for e in state.db.list_emails(limit=50)
-                        if e["status"] in ("approved", "pending_review")
-                    ][:remaining]
+                        e for e in state.db.list_emails(limit=100)
+                        if e["status"] == "approved"
+                    ][:target]
                     if not candidates:
-                        return self._send_json({"ok": False, "error": "No queued emails to send."})
+                        pending_count = sum(
+                            1 for e in state.db.list_emails(limit=100)
+                            if e["status"] == "pending_review"
+                        )
+                        message = "No approved emails are ready to send."
+                        if pending_count:
+                            message += f" {pending_count} email(s) need review and approval first."
+                        return self._send_json({"ok": False, "error": message})
                     state.email_batch_status.update(
                         {
                             "running": True,

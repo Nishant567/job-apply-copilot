@@ -423,8 +423,8 @@ class CopilotTests(unittest.TestCase):
         from app.config import PLATFORM_DAILY_LIMITS
         from app.platforms_engine import PLATFORM_SPECS, build_platform_search_url
 
-        self.assertEqual(len(PLATFORM_DAILY_LIMITS), 23)
-        for new_k in ("jobrapido", "weworkremotely", "welcometothejungle", "ycombinator", "himalayas"):
+        self.assertEqual(len(PLATFORM_DAILY_LIMITS), 26)
+        for new_k in ("jobrapido", "weworkremotely", "welcometothejungle", "ycombinator", "himalayas", "remotive", "remoteok", "arbeitnow"):
             self.assertIn(new_k, PLATFORM_DAILY_LIMITS)
         for key in PLATFORM_SPECS:
             url = build_platform_search_url(key, self.profile)
@@ -432,7 +432,7 @@ class CopilotTests(unittest.TestCase):
 
         usage = self.db.get_daily_usage()
         self.assertIn("portals", usage)
-        self.assertEqual(len(usage["portals"]), 23)
+        self.assertEqual(len(usage["portals"]), 26)
         self.assertEqual(usage["portals"]["nexthire"]["limit"], 8)
         self.assertEqual(usage["portals"]["uplers"]["limit"], 8)
         self.assertEqual(usage["portals"]["snaphunt"]["limit"], 8)
@@ -1364,6 +1364,35 @@ class CopilotTests(unittest.TestCase):
             emails = {c["recipient_email"] for c in cands}
             self.assertIn("hr@promotedco.com", emails)
             self.assertIn("jobs@feedco.com", emails)
+
+    def test_external_form_submit_ignores_invalid_footer_newsletter_form(self) -> None:
+        from app.naukri_engine import _collect_required_form_issues, _is_external_application_confirmed, _submit_completed_external_form
+        from playwright.sync_api import sync_playwright
+
+        html = """<!doctype html><html><body>
+          <form id="app-form">
+            <label for="fn">Resume &amp; Application</label>
+            <input id="fn" name="full_name" required value="Nishant Upadhyay" />
+            <button type="submit" id="btn-submit">Submit Application</button>
+          </form>
+          <footer>
+            <form id="newsletter">
+              <input type="email" name="news_email" required value="" />
+              <button type="submit">Subscribe</button>
+            </form>
+          </footer>
+        </body></html>"""
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_content(html)
+            page.locator("#app-form").evaluate("f => f.addEventListener('submit', e => { e.preventDefault(); document.body.insertAdjacentHTML('beforeend', '<p>Application submitted</p>'); })")
+            issues = _collect_required_form_issues(page)
+            self.assertEqual(issues, [])
+            submitted, _ = _submit_completed_external_form(page)
+            self.assertTrue(submitted)
+            self.assertTrue(_is_external_application_confirmed(page))
+            browser.close()
 
 
 if __name__ == "__main__":

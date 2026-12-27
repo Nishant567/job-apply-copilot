@@ -123,7 +123,7 @@ function renderUsage() {
   if (!u) return;
   const setBar = (usedId, limitId, barId, pctId, item) => {
     document.getElementById(usedId).textContent = item.used;
-    document.getElementById(limitId).textContent = item.limit;
+    document.getElementById(limitId).textContent = `${Math.max(0, item.limit - 1)} target · ${item.limit} max`;
     const pct = item.limit > 0 ? Math.min(100, Math.round((item.used / item.limit) * 100)) : 0;
     document.getElementById(barId).style.inlineSize = `${pct}%`;
     const pctEl = document.getElementById(pctId);
@@ -152,7 +152,7 @@ function renderUsage() {
     pillsEl.innerHTML = shown
       .map(([k, v]) => {
         const cls = v.used > 0 ? "badge badge-success" : "badge";
-        return `<span class="${cls}">${escapeHtml(k)}: ${v.used}/${v.limit}</span>`;
+        return `<span class="${cls}">${escapeHtml(k)}: ${v.used}/${Math.max(0, v.limit - 1)} target (${v.limit} max)</span>`;
       })
       .join("");
   }
@@ -166,9 +166,22 @@ function renderUsage() {
 
   const schedBadge = document.getElementById("autopilot-schedule-badge");
   if (schedBadge && state.scheduler) {
-    schedBadge.textContent = state.scheduler.autopilot_running
-      ? "Autopilot Running Now..."
-      : `${state.scheduler.target_time_ist || "10:00 AM IST"} Daily`;
+    const lastRun = state.scheduler.last_result || {};
+    if (state.scheduler.autopilot_running) {
+      schedBadge.textContent = "Autopilot Running Now...";
+    } else if (lastRun.status === "failed") {
+      schedBadge.textContent = "Last daily run failed — check Activity";
+    } else if (lastRun.status === "partial") {
+      schedBadge.textContent = `Last run partial — sent ${lastRun.sent_count || 0}; check Activity`;
+    } else if (lastRun.status === "no_eligible_emails") {
+      schedBadge.textContent = `Last run found no eligible emails (${lastRun.high_matches || 0} job match(es))`;
+    } else if (lastRun.status === "success") {
+      schedBadge.textContent = `Last run sent ${lastRun.sent_count || 0} email(s)`;
+    } else {
+      schedBadge.textContent = state.scheduler.enabled
+        ? `${state.scheduler.target_time_ist || "10:00 AM IST"} Daily`
+        : "Daily scheduler disabled";
+    }
   }
 
   const qaBadge = document.getElementById("autopilot-qa-badge");
@@ -750,7 +763,7 @@ function setupActions() {
   document.getElementById("btn-run-gmail-daily").addEventListener("click", async () => {
     try {
       const res = await apiPost("/api/emails/run-daily", {});
-      showToast(`Started human-paced Gmail run (${res.queued} email(s))`);
+      showToast(`Started human-paced Gmail run with ${res.queued} approved email(s)`);
       await refreshAll();
     } catch (err) {
       showToast(err.message);

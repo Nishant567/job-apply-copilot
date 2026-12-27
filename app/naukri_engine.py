@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 
 from playwright.sync_api import Page
 
@@ -378,11 +378,11 @@ def _autofill_external_company_form(
     profile: dict[str, Any],
     db: Database | None = None,
 ) -> int:
-    """Fill single- or multi-step ATS / company career forms safely (up to 3 Next steps, never blind Submit)."""
+    """Fill up to three ATS form steps and only submit after all required fields validate."""
     total_filled = _autofill_single_form_step(page, profile, db=db)
     for _ in range(2):
-        missing_here = _collect_unfilled_form_questions(page)
-        if missing_here:
+        required_here = _collect_required_form_issues(page)
+        if required_here:
             break
         try:
             next_btn = page.locator(
@@ -402,6 +402,95 @@ def _autofill_external_company_form(
         except Exception:
             break
     return total_filled
+
+
+def _collect_required_form_issues(page: Page) -> list[str]:
+    """Return visible required controls that are missing or invalid inside application forms."""
+    issues: list[str] = []
+    try:
+        forms = page.locator("form:visible")
+        for form_idx in range(min(forms.count(), 8)):
+            form = forms.nth(form_idx)
+            if form.evaluate("f => Boolean(f.closest('header, footer, nav, [role=\"search\"]'))"):
+                continue
+            found = form.evaluate(
+                """form => Array.from(form.querySelectorAll('input, select, textarea, [role="combobox"]'))
+                  .filter(el => {
+                    if (el.closest('header, footer, nav, [role="search"]')) return false;
+                    const style = getComputedStyle(el);
+                    const visible = style.display !== 'none' && style.visibility !== 'hidden';
+                    const required = el.required || el.getAttribute('aria-required') === 'true';
+                    const valid = typeof el.checkValidity === 'function'
+                      ? el.checkValidity()
+                      : Boolean(el.value || el.getAttribute('aria-valuetext'));
+                    return visible && required && (!valid || (el.type === 'checkbox' && !el.checked));
+                  })
+                  .map(el => {
+                    const label = el.getAttribute('aria-label') || el.getAttribute('placeholder') ||
+                      (el.labels && el.labels[0] && el.labels[0].innerText) || el.name || el.id || 'Required field';
+                    return String(label).trim().slice(0, 60);
+                  })"""
+            )
+            for label in found or []:
+                if label and label not in issues:
+                    issues.append(label)
+    except Exception:
+        return ["Could not verify required form fields"]
+    return issues[:12]
+
+
+def _is_external_application_confirmed(page: Page) -> bool:
+    """Recognize a positive application confirmation on common employer ATS pages."""
+    url = (page.url or "").lower()
+    if any(token in url for token in ("application-submitted", "application_submitted", "thank-you-for-applying", "thank_you_for_applying", "application-confirmation", "application_confirmation")):
+        return True
+    try:
+        confirmation = page.locator(
+            "text=/application submitted|application received|we have received your application|successfully applied|thanks for applying|thank you for applying|thank you for submitting|application complete|your application has been submitted/i"
+        ).first
+        return confirmation.is_visible(timeout=1800)
+    except Exception:
+        return False
+
+
+def _submit_completed_external_form(page: Page) -> tuple[bool, str]:
+    """Submit only a visible, valid employer application form with no unanswered required fields."""
+    issues = _collect_required_form_issues(page)
+    if issues:
+        return False, f"Required fields need answers: {', '.join(issues[:5])}"
+    try:
+        forms = page.locator("form:visible")
+        if forms.count() == 0:
+            return False, "No visible application form was detected"
+        buttons = page.locator(
+            "form:visible button[type='submit']:visible, form:visible input[type='submit']:visible, "
+            "form:visible button:has-text('Submit'):visible, form:visible button:has-text('Apply'):visible"
+        )
+        for idx in range(min(buttons.count(), 12)):
+            button = buttons.nth(idx)
+            if not button.is_visible(timeout=300) or not button.is_enabled(timeout=300):
+                continue
+            text = ((button.inner_text(timeout=300) if button.evaluate("e => e.tagName") == "BUTTON" else "")
+                    or button.get_attribute("value") or "").strip().lower()
+            if any(word in text for word in ("next", "continue", "search", "save draft")):
+                continue
+            is_submit = (button.get_attribute("type") or "").lower() == "submit"
+            if not is_submit and not any(word in text for word in ("submit", "apply", "send application")):
+                continue
+            form_context = (button.evaluate("e => (e.closest('form')?.innerText || '').toLowerCase()") or "")
+            application_context = any(word in form_context for word in ("application", "resume", "curriculum vitae", "candidate", "job title"))
+            explicit_apply_button = any(word in text for word in ("apply", "application", "send application"))
+            if not application_context and not explicit_apply_button:
+                continue
+            own_form_valid = bool(button.evaluate("e => e.closest('form') ? e.closest('form').checkValidity() : true"))
+            if not own_form_valid:
+                return False, "The application form failed browser validation"
+            human_click(page, button)
+            human_delay(1.5, 2.5)
+            return True, "Final application submit was clicked; checking for confirmation"
+    except Exception as exc:
+        return False, f"Could not safely submit the form: {str(exc)[:100]}"
+    return False, "No final Submit or Apply button was found"
 
 
 def _is_naukri_apply_confirmed(page: Page) -> bool:
@@ -442,8 +531,8 @@ def apply_single_job(
         return {"ok": False, "error": "Job URL is missing"}
 
     usage = db.get_daily_usage()
-    if usage["naukri"]["remaining"] <= 0:
-        return {"ok": False, "error": f"Daily Naukri limit reached ({usage['naukri']['limit']}/day)."}
+    if usage["naukri"]["remaining"] <= 1:
+        return {"ok": False, "error": f"Daily Naukri target reached ({max(0, usage['naukri']['limit'] - 1)} of {usage['naukri']['limit']}/day)."}
 
     profile = db.get_profile()
     worker.set_progress(0, 1, f"Opening {job['title']} at {job['company']}...")
@@ -517,7 +606,12 @@ def apply_single_job(
         return {"ok": False, "error": "Apply button not found"}
 
     btn_text = (apply_btn.inner_text(timeout=1000) or "").lower()
-    is_external = "company site" in btn_text
+    apply_href = (apply_btn.get_attribute("href") or "").strip()
+    apply_host = (urlparse(apply_href).hostname or "").lower() if apply_href else ""
+    is_external = (
+        any(marker in btn_text for marker in ("company site", "employer site", "external site"))
+        or bool(apply_host and not (apply_host == "naukri.com" or apply_host.endswith(".naukri.com")))
+    )
 
     # Handle popup tab if company site opens a new tab
     target_page = page
@@ -548,13 +642,20 @@ def apply_single_job(
     if is_external or "naukri.com" not in (target_page.url or "").lower():
         human_delay(1.8, 3.0)
         filled = _autofill_external_company_form(target_page, profile, db=db)
-        missing_qs = _collect_unfilled_form_questions(target_page)
+        missing_qs = _collect_required_form_issues(target_page)
         for mq in missing_qs[:5]:
             db.record_missing_question("naukri", job.get("company", ""), job.get("title", ""), target_page.url or job.get("job_url", ""), mq)
         missing_note = f" | Unfilled fields: {', '.join(missing_qs[:5])}" if missing_qs else ""
         if missing_qs:
             db.log_activity("naukri", f"Missing fields on {job['company']}", "warn", ", ".join(missing_qs[:5]))
         no_form_note = " (No fillable form detected on external page)" if (filled == 0 and not missing_qs) else ""
+        submitted, submit_note = _submit_completed_external_form(target_page)
+        if _is_external_application_confirmed(target_page):
+            db.update_job_status(job_id, "applied", "Application confirmed on company career site")
+            db.log_activity("naukri", f"Applied (Company Site): {job['title']}", "success", job["company"])
+            return {"ok": True, "status": "applied", "mode": "company_site"}
+        if submitted:
+            missing_note = f" | {submit_note}"
         db.update_job_status(
             job_id,
             "needs_human",
@@ -565,9 +666,12 @@ def apply_single_job(
             "Please review/complete any custom questions or CAPTCHA and submit in the browser, then click Resume."
         )
         if proceed:
-            db.update_job_status(job_id, "applied", "Applied via company career site")
-            db.log_activity("naukri", f"Applied (Company Site): {job['title']}", "success", job["company"])
-            return {"ok": True, "status": "applied"}
+            if _is_external_application_confirmed(target_page):
+                db.update_job_status(job_id, "applied", "Application confirmed on company career site")
+                db.log_activity("naukri", f"Applied (Company Site): {job['title']}", "success", job["company"])
+                return {"ok": True, "status": "applied"}
+            db.update_job_status(job_id, "needs_human", "User resumed, but no application confirmation was detected")
+            return {"ok": False, "needs_human": True, "error": "No application confirmation was detected after resume."}
         return {"ok": False, "needs_human": True, "stopped": bool(worker.should_stop())}
 
     # Check if Naukri already confirmed immediately after click
@@ -702,7 +806,9 @@ def _resolve_chatbot_answer(
         return str(profile["github_url"]).strip()
     if any(k in q for k in ("select the city", "city you are", "residing", "current location", "preferred location", "which city", "currently based", "where are you located")):
         return city
-    if any(k in q for k in ("comfortable relocating", "willing to relocate", "relocate", "immediate joiner", "available to join", "hybrid", "work from office", "5 days", "rotational shift", "authorized to work", "legally authorized", "background check", "bachelor", "graduation", "noida", "gurgaon", "gurugram", "delhi", "flexible")):
+    if any(k in q for k in ("authorized to work", "legally authorized", "visa sponsorship", "background check", "bachelor", "graduation", "degree completed")):
+        return ""
+    if any(k in q for k in ("comfortable relocating", "willing to relocate", "relocate", "hybrid", "work from office", "5 days", "noida", "gurgaon", "gurugram", "delhi")):
         return "Yes"
     if any(k in q for k in ("do you have experience", "are you proficient", "have you worked")) and any(t in q for t in (".net", "asp.net", "c#", "sql", "mvc", "web api")):
         return "Yes"
@@ -922,15 +1028,16 @@ def run_naukri_daily_batch(
     db: Database,
     job_ids: list[int] | None = None,
 ) -> dict[str, Any]:
-    """Apply to high-match Naukri jobs up to daily limit (>=9/10 goal) with multi-page replenishment."""
+    """Apply to high-match Naukri jobs up to one below the daily cap, replenishing from more pages."""
     usage = db.get_daily_usage()
     remaining = usage["naukri"]["remaining"]
-    if remaining <= 0:
-        return {"applied": 0, "message": "Daily Naukri limit already reached."}
+    target = max(0, remaining - 1)
+    if target <= 0:
+        return {"applied": 0, "target": 0, "message": "Daily Naukri target reached (daily cap minus one)."}
 
     profile = db.get_profile()
     min_score = int(profile.get("min_naukri_match_score") or 60)
-    min_goal = max(1, remaining - 1)  # Guarantee >= 9/10 when daily cap is 10
+    min_goal = target
     attempted_ids: set[int] = set()
     applied_count = 0
     blocked = False
@@ -957,7 +1064,7 @@ def run_naukri_daily_batch(
     discovery_sweeps = [(2, ""), (3, ""), (1, "Dot Net C# Developer")]
     sweep_idx = 0
 
-    while applied_count < remaining and not worker.should_stop() and not blocked:
+    while applied_count < target and not worker.should_stop() and not blocked:
         pool = _collect_pool(min_score)
         if not pool and applied_count < min_goal and not job_ids:
             # Replenish with next Naukri pages / alternate .NET query before relaxing threshold
@@ -973,18 +1080,18 @@ def run_naukri_daily_batch(
             break
 
         for job in pool:
-            if applied_count >= remaining or worker.should_stop():
+            if applied_count >= target or worker.should_stop():
                 break
             jid = int(job["id"])
             attempted_ids.add(jid)
             if not job_ids and db.is_company_or_hr_on_cooldown(company=job.get("company", ""), days=30):
                 db.update_job_status(jid, "skipped", "30-day company cooldown active")
                 continue
-            worker.set_progress(applied_count, remaining, f"Naukri apply ({applied_count}/{remaining}): {job['title']}")
+            worker.set_progress(applied_count, target, f"Naukri apply ({applied_count}/{target}): {job['title']}")
             res = apply_single_job(page, worker, db, jid)
             if res.get("ok"):
                 applied_count += 1
-                if applied_count < remaining and not worker.should_stop():
+                if applied_count < target and not worker.should_stop():
                     human_delay(*NAUKRI_DELAY_RANGE)
             elif res.get("login_required") or res.get("gate"):
                 # Circuit breaker: stop Naukri batch immediately on logout/gate to stay ban-proof
@@ -999,7 +1106,7 @@ def run_naukri_daily_batch(
         db.log_activity("naukri", "High-match filter", "info", msg)
         return {"applied": 0, "attempted": 0, "message": msg}
 
-    return {"applied": applied_count, "attempted": len(attempted_ids), "min_goal": min_goal, "blocked": blocked}
+    return {"applied": applied_count, "attempted": len(attempted_ids), "target": target, "blocked": blocked}
 
 
 def extract_contacts_from_url(
