@@ -160,6 +160,23 @@ class UiE2ETests(unittest.TestCase):
                     page.click("#form-linkedin-person button[type='submit']")
                     page.wait_for_selector("text=Ananya Sharma")
 
+                    # 360 Plan tab: follow-up call, IT park referral, & interview prep
+                    page.click("#tab-360")
+                    self.assertTrue(page.is_visible("#metrics-360-strip"))
+                    self.assertTrue(page.is_visible("#prep-modules-grid"))
+                    page.fill("#fu-company", "Mindtel Testing")
+                    page.fill("#fu-phone", "9289321112")
+                    page.click("#form-add-followup-360 button[type='submit']")
+                    page.wait_for_selector("text=Mindtel Testing")
+
+                    page.fill("#ref-company", "Sector63Cloud")
+                    page.click("#form-add-referral-360 button[type='submit']")
+                    page.wait_for_selector("text=Sector63Cloud")
+
+                    page.click("[data-prep-card='csharp_dotnet'] button[data-action='save-prep-360']")
+                    page.wait_for_timeout(200)
+                    self.assertIn("20", page.inner_text("#metrics-360-strip"))
+
                     # Activity Log tab + Theme toggle
                     page.click("#tab-logs")
                     page.wait_for_selector("text=Updated job profile")

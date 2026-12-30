@@ -145,6 +145,50 @@ CREATE TABLE IF NOT EXISTS portal_verifications (
     account_hint TEXT NOT NULL DEFAULT '',
     checked_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
+
+CREATE TABLE IF NOT EXISTS recruiter_followups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company TEXT NOT NULL,
+    contact_name TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'agency',
+    employer_name TEXT NOT NULL DEFAULT '',
+    exact_location TEXT NOT NULL DEFAULT '',
+    salary_offered TEXT NOT NULL DEFAULT '',
+    work_mode TEXT NOT NULL DEFAULT '',
+    interview_date TEXT NOT NULL DEFAULT '',
+    fee_free_confirmed INTEGER NOT NULL DEFAULT -1,
+    call_status TEXT NOT NULL DEFAULT 'pending',
+    notes TEXT NOT NULL DEFAULT '',
+    last_called_at TEXT DEFAULT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS referral_outreach (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sector TEXT NOT NULL DEFAULT 'Sector 62',
+    company TEXT NOT NULL,
+    contact_name TEXT NOT NULL DEFAULT '',
+    role_title TEXT NOT NULL DEFAULT '.NET / ASP.NET Core Developer',
+    email TEXT NOT NULL DEFAULT '',
+    linkedin_url TEXT NOT NULL DEFAULT '',
+    custom_note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'draft',
+    sent_at TEXT DEFAULT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS interview_prep_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    prep_date TEXT NOT NULL,
+    module_key TEXT NOT NULL,
+    minutes_done INTEGER NOT NULL DEFAULT 0,
+    completed INTEGER NOT NULL DEFAULT 0,
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    UNIQUE(prep_date, module_key)
+);
 """
 
 
@@ -928,3 +972,240 @@ class Database:
                 }
                 for r in rows
             }
+
+    def add_or_update_followup(self, data: dict[str, Any]) -> int:
+        """Create or update a recruiter call/follow-up item for daily 5 follow-up tracking."""
+        company = (data.get("company") or "").strip()
+        email = (data.get("email") or "").strip().lower()
+        phone = (data.get("phone") or "").strip()
+        if not company and not email and not phone:
+            raise ValueError("Company, email, or phone is required for follow-up")
+        with self.connect() as conn:
+            existing = None
+            if email:
+                existing = conn.execute(
+                    "SELECT id FROM recruiter_followups WHERE lower(email) = ?",
+                    (email,),
+                ).fetchone()
+            if not existing and company:
+                existing = conn.execute(
+                    "SELECT id FROM recruiter_followups WHERE lower(company) = ?",
+                    (company.lower(),),
+                ).fetchone()
+            if existing:
+                fid = int(existing["id"])
+                self.update_followup_call(fid, data)
+                return fid
+            status_val = (data.get("call_status") or "pending").strip()
+            called_at = now_local_str() if status_val != "pending" else None
+            cur = conn.execute(
+                """
+                INSERT INTO recruiter_followups (
+                    company, contact_name, phone, email, source,
+                    employer_name, exact_location, salary_offered,
+                    work_mode, interview_date, fee_free_confirmed,
+                    call_status, notes, last_called_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    company,
+                    (data.get("contact_name") or "").strip(),
+                    phone,
+                    email,
+                    (data.get("source") or "agency").strip(),
+                    (data.get("employer_name") or "").strip(),
+                    (data.get("exact_location") or "").strip(),
+                    (data.get("salary_offered") or "").strip(),
+                    (data.get("work_mode") or "").strip(),
+                    (data.get("interview_date") or "").strip(),
+                    int(data.get("fee_free_confirmed", -1)),
+                    status_val,
+                    (data.get("notes") or "").strip(),
+                    called_at,
+                    now_local_str(),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_followups(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Return recruiter follow-ups ordered with active/pending calls first."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM recruiter_followups
+                ORDER BY
+                    CASE call_status
+                        WHEN 'interview_scheduled' THEN 0
+                        WHEN 'active_mandate' THEN 1
+                        WHEN 'pending' THEN 2
+                        WHEN 'called' THEN 3
+                        ELSE 4
+                    END,
+                    id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_followup_call(self, fid: int, updates: dict[str, Any]) -> None:
+        """Update outcome/metadata of a recruiter follow-up call."""
+        allowed = {
+            "company", "contact_name", "phone", "email", "source",
+            "employer_name", "exact_location", "salary_offered",
+            "work_mode", "interview_date", "fee_free_confirmed",
+            "call_status", "notes", "last_called_at",
+        }
+        payload = {k: v for k, v in updates.items() if k in allowed}
+        if payload.get("call_status") and payload["call_status"] != "pending" and "last_called_at" not in payload:
+            payload["last_called_at"] = now_local_str()
+        if not payload:
+            return
+        cols = ", ".join(f"{k} = ?" for k in payload)
+        vals = list(payload.values()) + [fid]
+        with self.connect() as conn:
+            conn.execute(f"UPDATE recruiter_followups SET {cols} WHERE id = ?", vals)
+
+    def add_referral_target(self, data: dict[str, Any]) -> int:
+        """Add or update a Noida IT Park referral / direct hiring outreach target."""
+        company = (data.get("company") or "").strip()
+        if not company:
+            raise ValueError("Company name is required for referral outreach")
+        sector = (data.get("sector") or "Sector 62").strip()
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM referral_outreach WHERE lower(company) = ? AND lower(sector) = ?",
+                (company.lower(), sector.lower()),
+            ).fetchone()
+            if existing:
+                rid = int(existing["id"])
+                self.update_referral(rid, data)
+                return rid
+            cur = conn.execute(
+                """
+                INSERT INTO referral_outreach (
+                    sector, company, contact_name, role_title, email,
+                    linkedin_url, custom_note, status, sent_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sector,
+                    company,
+                    (data.get("contact_name") or "").strip(),
+                    (data.get("role_title") or ".NET / ASP.NET Core Developer").strip(),
+                    (data.get("email") or "").strip().lower(),
+                    (data.get("linkedin_url") or "").strip(),
+                    (data.get("custom_note") or "").strip(),
+                    (data.get("status") or "draft").strip(),
+                    now_local_str() if data.get("status") == "sent" else None,
+                    now_local_str(),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_referrals(self, limit: int = 60) -> list[dict[str, Any]]:
+        """List IT park referral targets ordered newest/pending first."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM referral_outreach
+                ORDER BY CASE status WHEN 'draft' THEN 0 WHEN 'sent' THEN 1 ELSE 2 END, id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_referral(self, rid: int, updates: dict[str, Any]) -> None:
+        """Update referral target fields and stamp sent_at when marked sent."""
+        allowed = {
+            "sector", "company", "contact_name", "role_title",
+            "email", "linkedin_url", "custom_note", "status", "sent_at",
+        }
+        payload = {k: v for k, v in updates.items() if k in allowed}
+        if payload.get("status") == "sent" and "sent_at" not in payload:
+            payload["sent_at"] = now_local_str()
+        if not payload:
+            return
+        cols = ", ".join(f"{k} = ?" for k in payload)
+        vals = list(payload.values()) + [rid]
+        with self.connect() as conn:
+            conn.execute(f"UPDATE referral_outreach SET {cols} WHERE id = ?", vals)
+
+    def get_today_prep_progress(self, prep_date: str | None = None) -> list[dict[str, Any]]:
+        """Return interview prep records for today (or given YYYY-MM-DD)."""
+        day = prep_date or datetime.now().strftime("%Y-%m-%d")
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM interview_prep_logs WHERE prep_date = ? ORDER BY module_key",
+                (day,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def save_prep_progress(
+        self,
+        module_key: str,
+        minutes_done: int,
+        completed: bool,
+        notes: str = "",
+        prep_date: str | None = None,
+    ) -> None:
+        """Persist daily interview practice progress cleanly."""
+        day = prep_date or datetime.now().strftime("%Y-%m-%d")
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO interview_prep_logs (prep_date, module_key, minutes_done, completed, notes, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(prep_date, module_key) DO UPDATE SET
+                    minutes_done = excluded.minutes_done,
+                    completed = excluded.completed,
+                    notes = CASE WHEN trim(excluded.notes) != '' THEN excluded.notes ELSE interview_prep_logs.notes END,
+                    updated_at = excluded.updated_at
+                """,
+                (day, module_key.strip(), max(0, int(minutes_done)), 1 if completed else 0, notes.strip(), now_local_str()),
+            )
+
+    def get_360_honest_metrics(self) -> dict[str, Any]:
+        """Return strictly verified 360 daily execution metrics without counting unsubmitted drafts."""
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self.connect() as conn:
+            applied_today = int(conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE status = 'applied' AND date(applied_at) = date('now', 'localtime')"
+            ).fetchone()[0])
+            needs_human = int(conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'needs_human'").fetchone()[0])
+            sent_today = int(conn.execute(
+                "SELECT COUNT(*) FROM email_queue WHERE status = 'sent' AND date(sent_at) = date('now', 'localtime')"
+            ).fetchone()[0])
+            sent_with_resume = int(conn.execute(
+                "SELECT COUNT(*) FROM email_queue WHERE status = 'sent' AND trim(attachment_path) != ''"
+            ).fetchone()[0])
+            sent_total = int(conn.execute("SELECT COUNT(*) FROM email_queue WHERE status = 'sent'").fetchone()[0])
+            failed_total = int(conn.execute("SELECT COUNT(*) FROM email_queue WHERE status = 'failed'").fetchone()[0])
+            followups_today = int(conn.execute(
+                "SELECT COUNT(*) FROM recruiter_followups WHERE call_status != 'pending' AND date(last_called_at) = ?",
+                (today,),
+            ).fetchone()[0])
+            referrals_today = int(conn.execute(
+                "SELECT COUNT(*) FROM referral_outreach WHERE status = 'sent' AND date(sent_at) = ?",
+                (today,),
+            ).fetchone()[0])
+            prep_minutes_today = int(conn.execute(
+                "SELECT COALESCE(SUM(minutes_done), 0) FROM interview_prep_logs WHERE prep_date = ?",
+                (today,),
+            ).fetchone()[0])
+        return {
+            "portal_applied_today": applied_today,
+            "portal_target_today": 9,
+            "needs_human_unsubmitted": needs_human,
+            "emails_sent_today": sent_today,
+            "emails_sent_total": sent_total,
+            "emails_with_resume_total": sent_with_resume,
+            "emails_failed_bounced": failed_total,
+            "followups_done_today": followups_today,
+            "followups_target_daily": 5,
+            "referrals_sent_today": referrals_today,
+            "prep_minutes_today": prep_minutes_today,
+            "prep_target_min": 60,
+            "prep_target_max": 90,
+        }

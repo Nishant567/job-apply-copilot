@@ -20,6 +20,8 @@ const state = {
   jobsPageSize: 20,
   emailFilter: "all",
   showAllQuotas: false,
+  snapshot360: null,
+  audit360: null,
 };
 
 let toastTimer = null;
@@ -495,6 +497,7 @@ async function refreshAll() {
   state.logs = data.logs || [];
   state.loginStatuses = data.login_statuses || [];
   state.gmailCliAvailable = Boolean(data.gmail_cli_available);
+  state.snapshot360 = data.snapshot_360 || null;
 
   const vncBtn = document.getElementById("btn-cloud-vnc");
   if (vncBtn) {
@@ -509,6 +512,7 @@ async function refreshAll() {
   renderLinkedIn();
   renderLogs();
   renderLoginHub();
+  render360Plan();
   fillProfileForm();
 }
 
@@ -553,6 +557,165 @@ function renderLoginHub() {
       </div>`;
     })
     .join("");
+}
+
+function geoTierBadge(location) {
+  const loc = (location || "").toLowerCase();
+  if (/noida|greater noida|sector 62|sector 63|sector 135|sector 142|sector 144|nsez/.test(loc)) {
+    return `<span class="badge badge-success">Priority 1: Noida/GN</span>`;
+  }
+  if (/gurgaon|gurugram|delhi|ncr|faridabad|ghaziabad/.test(loc)) {
+    return `<span class="badge badge-accent">Priority 2: NCR</span>`;
+  }
+  if (/india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai/.test(loc)) {
+    return `<span class="badge">Priority 3: India</span>`;
+  }
+  return `<span class="badge">Remote / Other</span>`;
+}
+
+function render360Plan() {
+  const snap = state.snapshot360;
+  if (!snap) return;
+  const m = snap.metrics || {};
+
+  const strip = document.getElementById("metrics-360-strip");
+  if (strip) {
+    strip.innerHTML = [
+      `<span class="funnel-pill">Portal Applied Today: <strong>${m.portal_applied_today ?? 0} / ${m.portal_target_today ?? 9}</strong></span>`,
+      `<span class="funnel-pill">Unsubmitted / Needs Review: <strong>${m.needs_human_unsubmitted ?? 0}</strong></span>`,
+      `<span class="funnel-pill">Verified Sent Emails: <strong>${m.emails_sent_total ?? 0}</strong> (${m.emails_with_resume_total ?? 0} w/ Resume)</span>`,
+      `<span class="funnel-pill">Daily 5 Calls: <strong>${m.followups_done_today ?? 0} / ${m.followups_target_daily ?? 5}</strong></span>`,
+      `<span class="funnel-pill">IT Park Referrals Today: <strong>${m.referrals_sent_today ?? 0}</strong></span>`,
+      `<span class="funnel-pill">Interview Prep Today: <strong>${m.prep_minutes_today ?? 0} / ${m.prep_target_min ?? 60}–${m.prep_target_max ?? 90} min</strong></span>`,
+    ].join("");
+  }
+
+  const auditBanner = document.getElementById("audit-360-banner");
+  if (auditBanner) {
+    if (state.audit360) {
+      const a = state.audit360;
+      const repliesHtml = (a.urgent_replies || []).length
+        ? `<br><strong>Urgent Replies (Answer Same Day):</strong> ${a.urgent_replies
+            .map((r) => `${escapeHtml(r.from)} — ${escapeHtml(r.subject)}`)
+            .join(" | ")}`
+        : "<br>No new unread HR replies in the last 48h.";
+      auditBanner.innerHTML =
+        `<strong>Live Sent &amp; Delivery Audit (${escapeHtml(a.checked_at)}):</strong> ` +
+        `Gmail Sent (7d): <strong>${a.gmail_sent_7d_count}</strong> · DB Resume-Verified Sent: <strong>${a.db_sent_with_resume}</strong> · ` +
+        `Bounces Detected: <strong>${a.bounced_detected}</strong>${repliesHtml}`;
+      auditBanner.hidden = false;
+    } else {
+      auditBanner.hidden = true;
+    }
+  }
+
+  const scriptEl = document.getElementById("txt-call-script-360");
+  if (scriptEl && snap.call_script) {
+    scriptEl.textContent = snap.call_script;
+  }
+
+  const fuBody = document.getElementById("tbody-followups-360");
+  if (fuBody) {
+    const items = snap.followups || [];
+    fuBody.innerHTML = items.length
+      ? items
+          .map(
+            (f) => `<tr data-fu-row="${f.id}">
+              <td><strong>${escapeHtml(f.company)}</strong><br><span class="hint">${escapeHtml(f.phone || "Call on office #")} · ${escapeHtml(f.email)}</span></td>
+              <td>
+                <div class="two-col">
+                  <input type="text" class="fu-emp" placeholder="Employer name" value="${escapeHtml(f.employer_name)}">
+                  <input type="text" class="fu-loc" placeholder="Exact location" value="${escapeHtml(f.exact_location)}">
+                  <input type="text" class="fu-sal" placeholder="Salary offered" value="${escapeHtml(f.salary_offered)}">
+                  <input type="text" class="fu-mode" placeholder="Mode & Interview date" value="${escapeHtml(f.work_mode)}">
+                </div>
+              </td>
+              <td>
+                <select class="fu-fee">
+                  <option value="-1" ${Number(f.fee_free_confirmed) === -1 ? "selected" : ""}>Fee Unknown</option>
+                  <option value="1" ${Number(f.fee_free_confirmed) === 1 ? "selected" : ""}>Zero Fee Confirmed</option>
+                  <option value="0" ${Number(f.fee_free_confirmed) === 0 ? "selected" : ""}>Asked Fee (Avoid)</option>
+                </select>
+                <select class="fu-status mt-gap-sm">
+                  <option value="pending" ${f.call_status === "pending" ? "selected" : ""}>Pending Call</option>
+                  <option value="called" ${f.call_status === "called" ? "selected" : ""}>Called / Follow-Up</option>
+                  <option value="active_mandate" ${f.call_status === "active_mandate" ? "selected" : ""}>Active .NET Mandate</option>
+                  <option value="interview_scheduled" ${f.call_status === "interview_scheduled" ? "selected" : ""}>Interview Scheduled</option>
+                  <option value="avoid_fee" ${f.call_status === "avoid_fee" ? "selected" : ""}>Avoid (Fee Issue)</option>
+                  <option value="closed" ${f.call_status === "closed" ? "selected" : ""}>No Active Role</option>
+                </select>
+              </td>
+              <td>
+                <input type="text" class="fu-notes" placeholder="Outcome notes" value="${escapeHtml(f.notes)}">
+                <button type="button" class="btn btn-small btn-primary mt-gap-sm" data-action="save-followup-360" data-id="${f.id}">Save Call</button>
+              </td>
+            </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="4" class="muted">Click "Load Daily 5 Calls" above to queue follow-ups from contacted agencies.</td></tr>`;
+  }
+
+  const trBody = document.getElementById("tbody-tracker-360");
+  if (trBody) {
+    const jobs = snap.tracker_jobs || [];
+    trBody.innerHTML = jobs.length
+      ? jobs
+          .map(
+            (j) => `<tr>
+              <td><strong>${escapeHtml(j.title)}</strong><br><span class="hint">${escapeHtml(j.company || "Company")} · ${j.match_score || 0}% match</span></td>
+              <td>${escapeHtml(j.location || "India / Remote")}<br>${geoTierBadge(j.location)}</td>
+              <td>${escapeHtml(j.hr_email || j.apply_type || j.source)}</td>
+              <td>${escapeHtml((j.applied_at || j.created_at || "").slice(0, 10))}<br>${
+              j.job_url ? `<a href="${escapeHtml(j.job_url)}" target="_blank" rel="noopener">Open link</a>` : ""
+            }</td>
+              <td>${statusBadge(j.status)}<br><span class="hint">${escapeHtml((j.notes || "").slice(0, 60))}</span></td>
+            </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="5" class="muted">No tracked jobs yet.</td></tr>`;
+  }
+
+  const refBody = document.getElementById("tbody-referrals-360");
+  if (refBody) {
+    const refs = snap.referrals || [];
+    refBody.innerHTML = refs.length
+      ? refs
+          .map(
+            (r) => `<tr>
+              <td><strong>${escapeHtml(r.sector)}</strong><br>${escapeHtml(r.company)}<br><span class="hint">${escapeHtml(r.contact_name)}</span></td>
+              <td><textarea class="ref-note" rows="3" data-ref-note="${r.id}">${escapeHtml(r.custom_note)}</textarea></td>
+              <td>${statusBadge(r.status)}</td>
+              <td class="btn-row">
+                <button type="button" class="btn btn-small btn-secondary" data-action="copy-referral-360" data-id="${r.id}">Copy Note</button>
+                <button type="button" class="btn btn-small btn-primary" data-action="mark-referral-sent-360" data-id="${r.id}">Mark Sent</button>
+              </td>
+            </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="4" class="muted">Add a Noida IT Park company above or click "Refresh IT Park Targets".</td></tr>`;
+  }
+
+  const prepGrid = document.getElementById("prep-modules-grid");
+  if (prepGrid) {
+    const mods = snap.prep_modules || [];
+    prepGrid.innerHTML = mods
+      .map(
+        (mod) => `<div class="login-tile" data-prep-card="${escapeHtml(mod.key)}">
+          <div class="login-tile-meta">
+            <span class="login-tile-title">${escapeHtml(mod.title)} (${mod.target_minutes} min)</span>
+            <span class="hint">${escapeHtml(mod.focus)}</span>
+            <span class="hint"><strong>Ask yourself:</strong> ${escapeHtml((mod.sample_prompts || [])[0] || "")}</span>
+            <div class="two-col mt-gap-sm">
+              <input type="number" min="0" max="120" class="prep-mins" value="${mod.minutes_done || mod.target_minutes}" aria-label="Minutes practiced">
+              <label style="display:flex;align-items:center;gap:0.4rem;"><input type="checkbox" class="prep-done" ${mod.completed ? "checked" : ""}> Completed</label>
+            </div>
+            <input type="text" class="prep-notes mt-gap-sm" placeholder="Key takeaway / weak point to revise..." value="${escapeHtml(mod.notes)}">
+            <button type="button" class="btn btn-small btn-primary mt-gap-sm" data-action="save-prep-360" data-module="${escapeHtml(mod.key)}">Save Practice</button>
+          </div>
+        </div>`
+      )
+      .join("");
+  }
 }
 
 function setupTabs() {
@@ -1249,7 +1412,122 @@ function setupActions() {
         await apiPost(`/api/missing-questions/${id}/resolve`, { suggested_answer: ans });
         showToast("Answer saved forever! Future applications will auto-fill this.");
         await refreshAll();
+      } else if (action === "save-followup-360") {
+        const row = btn.closest("tr");
+        const res = await apiPost("/api/360/followup", {
+          id,
+          employer_name: row.querySelector(".fu-emp")?.value || "",
+          exact_location: row.querySelector(".fu-loc")?.value || "",
+          salary_offered: row.querySelector(".fu-sal")?.value || "",
+          work_mode: row.querySelector(".fu-mode")?.value || "",
+          fee_free_confirmed: Number(row.querySelector(".fu-fee")?.value ?? -1),
+          call_status: row.querySelector(".fu-status")?.value || "called",
+          notes: row.querySelector(".fu-notes")?.value || "",
+        });
+        state.snapshot360 = res.snapshot;
+        render360Plan();
+        showToast("Recruiter follow-up saved!");
+      } else if (action === "copy-referral-360") {
+        const noteEl = document.querySelector(`[data-ref-note="${id}"]`);
+        if (noteEl && navigator.clipboard) {
+          await navigator.clipboard.writeText(noteEl.value);
+          showToast("Unique referral note copied!");
+        }
+      } else if (action === "mark-referral-sent-360") {
+        const noteEl = document.querySelector(`[data-ref-note="${id}"]`);
+        const res = await apiPost("/api/360/referral", {
+          id,
+          custom_note: noteEl?.value || "",
+          status: "sent",
+        });
+        state.snapshot360 = res.snapshot;
+        render360Plan();
+        showToast("Referral outreach marked sent!");
+      } else if (action === "save-prep-360") {
+        const modKey = btn.dataset.module;
+        const card = btn.closest("[data-prep-card]");
+        const res = await apiPost("/api/360/prep", {
+          module_key: modKey,
+          minutes_done: Number(card?.querySelector(".prep-mins")?.value || 0),
+          completed: Boolean(card?.querySelector(".prep-done")?.checked),
+          notes: card?.querySelector(".prep-notes")?.value || "",
+        });
+        state.snapshot360 = res.snapshot;
+        render360Plan();
+        showToast("Interview practice saved!");
       }
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  // 360 Command Center static buttons & forms
+  document.getElementById("btn-audit-360")?.addEventListener("click", async () => {
+    try {
+      const res = await apiPost("/api/360/audit-sent", {});
+      state.audit360 = res.audit;
+      state.snapshot360 = res.snapshot;
+      render360Plan();
+      showToast(`Audit complete: ${res.audit.gmail_sent_7d_count} sent verified, ${res.audit.urgent_replies_count} replies.`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("btn-seed-followups-360")?.addEventListener("click", async () => {
+    const res = await apiPost("/api/360/followup", { seed_only: true });
+    state.snapshot360 = res.snapshot;
+    render360Plan();
+    showToast(`Loaded follow-up calls (+${res.added || 0}).`);
+  });
+
+  document.getElementById("btn-seed-referrals-360")?.addEventListener("click", async () => {
+    const res = await apiPost("/api/360/referral", { seed_only: true });
+    state.snapshot360 = res.snapshot;
+    render360Plan();
+    showToast(`Updated IT Park referral targets (+${res.added || 0}).`);
+  });
+
+  document.getElementById("btn-copy-call-script")?.addEventListener("click", async () => {
+    const txt = document.getElementById("txt-call-script-360")?.textContent || "";
+    if (txt && navigator.clipboard) {
+      await navigator.clipboard.writeText(txt);
+      showToast("5-question call script copied!");
+    }
+  });
+
+  document.getElementById("form-add-followup-360")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const res = await apiPost("/api/360/followup", {
+        company: document.getElementById("fu-company").value,
+        phone: document.getElementById("fu-phone").value,
+        email: document.getElementById("fu-email").value,
+      });
+      e.target.reset();
+      state.snapshot360 = res.snapshot;
+      render360Plan();
+      showToast("Added recruiter follow-up!");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("form-add-referral-360")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const linkVal = document.getElementById("ref-link").value.trim();
+      const res = await apiPost("/api/360/referral", {
+        sector: document.getElementById("ref-sector").value,
+        company: document.getElementById("ref-company").value,
+        contact_name: document.getElementById("ref-contact").value,
+        email: linkVal.includes("@") ? linkVal : "",
+        linkedin_url: linkVal.includes("http") ? linkVal : "",
+      });
+      e.target.reset();
+      state.snapshot360 = res.snapshot;
+      render360Plan();
+      showToast("Generated unique IT Park referral message!");
     } catch (err) {
       showToast(err.message);
     }

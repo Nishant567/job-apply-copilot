@@ -27,6 +27,7 @@ from .naukri_engine import (
     _is_external_application_confirmed,
     _submit_completed_external_form,
     _try_answer_naukri_chatbot,
+    is_employer_inquiry_form,
     search_naukri_jobs,
 )
 from .personalizer import (
@@ -34,6 +35,7 @@ from .personalizer import (
     compute_job_match,
     extract_hr_emails,
     extract_hr_phones,
+    geo_priority_tier,
     parse_skills,
 )
 
@@ -837,6 +839,12 @@ def apply_platform_job(
         _cleanup_popup()
         return {"ok": True, "status": "applied"}
 
+    b2b_note = is_employer_inquiry_form(target_page)
+    if b2b_note:
+        db.update_job_status(job_id, "needs_human", b2b_note)
+        _cleanup_popup()
+        return {"ok": False, "needs_human": True, "error": b2b_note}
+
     filled = _autofill_external_company_form(target_page, profile, db=db)
     missing_qs = _collect_required_form_issues(target_page)
     for mq in missing_qs[:5]:
@@ -905,7 +913,11 @@ def run_multiplatform_daily_batch(
                 and j["status"] in ("discovered", "queued")
                 and int(j.get("match_score") or 0) >= threshold
             ],
-            key=lambda j: (0 if str(j.get("apply_type") or "").endswith(("_apply", "_direct")) else 1, -int(j.get("match_score") or 0)),
+            key=lambda j: (
+                0 if str(j.get("apply_type") or "").endswith(("_apply", "_direct")) else 1,
+                geo_priority_tier(j.get("location", ""), j.get("title", ""), j.get("description", "")),
+                -int(j.get("match_score") or 0),
+            ),
         )
 
     applied_count = 0

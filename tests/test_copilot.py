@@ -1437,6 +1437,50 @@ class CopilotTests(unittest.TestCase):
             self.assertTrue(_is_external_application_confirmed(page))
             browser.close()
 
+    def test_360_geo_priority_b2b_inquiry_guard_and_honest_metrics(self) -> None:
+        from app.command_360 import build_360_snapshot
+        from app.naukri_engine import is_employer_inquiry_form
+        from app.personalizer import compose_it_park_referral_message, geo_priority_tier
+        from playwright.sync_api import sync_playwright
+
+        # 1. Geo ranking: Noida/Greater Noida (0) < Gurgaon/Delhi (1) < India (2) < Foreign Remote (3)
+        self.assertEqual(geo_priority_tier("Greater Noida, UP"), 0)
+        self.assertEqual(geo_priority_tier("Sector 62, Noida"), 0)
+        self.assertEqual(geo_priority_tier("Gurgaon, Haryana"), 1)
+        self.assertEqual(geo_priority_tier("Bengaluru, India"), 2)
+        self.assertEqual(geo_priority_tier("Remote, Europe"), 3)
+
+        # 2. Unique IT Park referral generation
+        prof = {"full_name": "Nishant Upadhyay", "experience_years": "4", "notice_period": "Immediate Joiner"}
+        m1 = compose_it_park_referral_message(prof, "Coforge", "Sector 62")
+        m2 = compose_it_park_referral_message(prof, "HCLTech", "Sector 135")
+        self.assertNotEqual(m1, m2)
+        self.assertIn("Sector 62", m1)
+        self.assertIn("Sector 135", m2)
+
+        # 3. Block employer B2B staffing inquiry forms while permitting candidate job forms
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_content("<form><h2>Request Staffing</h2><input placeholder='Official Email' /><textarea placeholder='Tell us about your project'></textarea></form>")
+            self.assertTrue(bool(is_employer_inquiry_form(page)))
+            page.set_content("<form><h2>Job Application</h2><input type='file' aria-label='Upload Resume' /><input placeholder='Years of experience' /></form>")
+            self.assertEqual(is_employer_inquiry_form(page), "")
+            browser.close()
+
+        # 4. 360 snapshot & prep persistence keep unsubmitted jobs separate from applied
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "t360.db")
+            db.upsert_job({"source": "naukri", "title": ".NET Dev", "company": "A", "status": "needs_human", "job_url": "https://x.com/1"})
+            fid = db.add_or_update_followup({"company": "Mindtel", "phone": "9289321112", "fee_free_confirmed": 1, "call_status": "called"})
+            self.assertGreater(fid, 0)
+            db.save_prep_progress("csharp_dotnet", 30, True, "Practiced async/await")
+            snap = build_360_snapshot(db)
+            self.assertEqual(snap["metrics"]["portal_applied_today"], 0)
+            self.assertEqual(snap["metrics"]["needs_human_unsubmitted"], 1)
+            self.assertEqual(snap["metrics"]["followups_done_today"], 1)
+            self.assertEqual(snap["metrics"]["prep_minutes_today"], 30)
+
 
 if __name__ == "__main__":
     unittest.main()

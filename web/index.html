@@ -142,6 +142,10 @@
           <span class="tab-dot dot-linkedin" aria-hidden="true"></span>
           LinkedIn
         </button>
+        <button type="button" role="tab" id="tab-360" aria-selected="false" tabindex="-1" data-panel="panel-360" data-channel="naukri">
+          <span class="tab-dot dot-total" aria-hidden="true"></span>
+          360 Plan
+        </button>
         <button type="button" role="tab" id="tab-profile" aria-selected="false" tabindex="-1" data-panel="panel-profile" data-channel="profile">
           <span class="tab-dot dot-profile" aria-hidden="true"></span>
           Profile &amp; Resume
@@ -600,6 +604,113 @@
               <tbody id="tbody-logs"></tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: 360 ACTION PLAN COMMAND CENTER -->
+      <section id="panel-360" role="tabpanel" aria-labelledby="tab-360" class="panel" hidden>
+        <div class="panel-card">
+          <div class="panel-header">
+            <div>
+              <h2>360 Job Command Center (Honest Status, Follow-Ups, Referrals &amp; Prep)</h2>
+              <p class="muted">Real delivery audit, Noida-first geo priority, 5 daily recruiter calls, IT Park referrals, and 60–90 min interview prep.</p>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btn-audit-360" class="btn btn-primary">Verify Sent, Bounces &amp; Replies</button>
+              <button type="button" id="btn-seed-followups-360" class="btn btn-secondary">Load Daily 5 Calls</button>
+              <button type="button" id="btn-seed-referrals-360" class="btn btn-secondary">Refresh IT Park Targets</button>
+            </div>
+          </div>
+
+          <div id="metrics-360-strip" class="funnel-strip" aria-label="360 Honest Execution Metrics"></div>
+          <div id="audit-360-banner" class="info-banner mt-gap-sm" hidden></div>
+
+          <fieldset class="mt-gap">
+            <legend>Daily 5 Recruiter Follow-Ups &amp; Calls (Zero-Fee Guard)</legend>
+            <div class="wizard-card">
+              <div class="wizard-step" style="grid-column: 1 / -1;">
+                <strong>Exact 5-Question Call Script</strong>
+                <span id="txt-call-script-360" class="hint">Active .NET/C# vacancy hai? Employer, exact location, salary, work mode aur interview date kya hai? Candidate se koi fee to nahi?</span>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="btn-copy-call-script" class="btn btn-small btn-secondary">Copy Call Script</button>
+              </div>
+            </div>
+            <form id="form-add-followup-360" class="two-col mt-gap-sm">
+              <input type="text" id="fu-company" placeholder="Agency / Company Name" required>
+              <input type="text" id="fu-phone" placeholder="Phone / WhatsApp">
+              <input type="email" id="fu-email" placeholder="Recruiter Email">
+              <button type="submit" class="btn btn-secondary">+ Add Call Target</button>
+            </form>
+            <div tabindex="0" role="region" aria-label="Recruiter Follow-up Tracker" class="table-wrapper mt-gap-sm">
+              <table class="compact-table">
+                <thead>
+                  <tr>
+                    <th>Agency &amp; Contact</th>
+                    <th>Employer / Location / Salary / Mode</th>
+                    <th>Fee &amp; Status</th>
+                    <th>Notes &amp; Save</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-followups-360"></tbody>
+              </table>
+            </div>
+          </fieldset>
+
+          <fieldset class="mt-gap">
+            <legend>Application Tracker (Noida/Greater Noida &gt; NCR &gt; India Remote — Honest Status)</legend>
+            <div tabindex="0" role="region" aria-label="Company Application Tracker" class="table-wrapper">
+              <table class="compact-table">
+                <thead>
+                  <tr>
+                    <th>Role &amp; Company</th>
+                    <th>Location &amp; Geo Tier</th>
+                    <th>Contact / Channel</th>
+                    <th>Date &amp; Link</th>
+                    <th>Real Status</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-tracker-360"></tbody>
+              </table>
+            </div>
+          </fieldset>
+
+          <fieldset class="mt-gap">
+            <legend>Noida IT Parks Referrals (Sector 62, 63, 135, 142, 144 &amp; NSEZ — Unique Outreach Only)</legend>
+            <form id="form-add-referral-360" class="two-col">
+              <select id="ref-sector">
+                <option value="Sector 62">Sector 62, Noida</option>
+                <option value="Sector 63">Sector 63, Noida</option>
+                <option value="Sector 135">Sector 135, Noida</option>
+                <option value="Sector 142">Sector 142, Noida</option>
+                <option value="Sector 144">Sector 144, Noida</option>
+                <option value="NSEZ">NSEZ Noida</option>
+                <option value="Greater Noida West">Greater Noida West</option>
+              </select>
+              <input type="text" id="ref-company" required placeholder="Company Name (e.g. Coforge / HCLTech)">
+              <input type="text" id="ref-contact" placeholder="Contact Name / Team">
+              <input type="text" id="ref-link" placeholder="Email or LinkedIn Profile URL">
+              <button type="submit" class="btn btn-primary">Generate Unique Referral Note</button>
+            </form>
+            <div tabindex="0" role="region" aria-label="IT Park Referrals" class="table-wrapper mt-gap-sm">
+              <table class="compact-table">
+                <thead>
+                  <tr>
+                    <th>Park &amp; Company</th>
+                    <th>Unique Tailored Message</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-referrals-360"></tbody>
+              </table>
+            </div>
+          </fieldset>
+
+          <fieldset class="mt-gap">
+            <legend>Daily 60–90 Min Interview Prep (C#/.NET Core, Web API, SQL/EF/Dapper, LMS &amp; ERP)</legend>
+            <div id="prep-modules-grid" class="login-hub-grid" aria-label="Interview Practice Modules"></div>
+          </fieldset>
         </div>
       </section>
     </main>

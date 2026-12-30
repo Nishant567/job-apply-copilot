@@ -333,6 +333,21 @@ def is_preferred_geo(location: str, title: str = "", description: str = "") -> b
     return not is_onsite
 
 
+def geo_priority_tier(location: str = "", title: str = "", description: str = "") -> int:
+    """Rank jobs cleanly by user preference: 0=Noida/Greater Noida, 1=Gurgaon/Delhi/NCR, 2=India, 3=Global Remote."""
+    loc_title = f"{location or ''} {title or ''}".lower()
+    if any(k in loc_title for k in ("noida", "greater noida", "sector 62", "sector 63", "sector 135", "sector 142", "sector 144", "nsez")):
+        return 0
+    if any(k in loc_title for k in ("gurgaon", "gurugram", "delhi", "ncr", "faridabad", "ghaziabad")):
+        return 1
+    if any(k in loc_title for k in ("india", "bengaluru", "bangalore", "hyderabad", "pune", "chennai", "mumbai", "kolkata", "chandigarh", "remote india")):
+        return 2
+    full_low = f"{loc_title} {(description or '')[:600]}".lower()
+    if "india" in full_low:
+        return 2
+    return 3
+
+
 def extract_hr_emails(text: str) -> list[str]:
     """Extract plausible recruiter/HR email addresses from a job description or social post."""
     if not text:
@@ -733,3 +748,46 @@ def compose_linkedin_outreach(
     if len(note) > 295:
         note = note[:292].rstrip() + "..."
     return note, msg
+
+
+def compose_it_park_referral_message(
+    profile: dict[str, Any],
+    company: str,
+    sector: str,
+    contact_name: str = "",
+    role_title: str = ".NET / ASP.NET Core Developer",
+) -> str:
+    """Generate a distinct, non-generic IT Park referral / hiring-team outreach note."""
+    full_name = (profile.get("full_name") or "Nishant Upadhyay").strip()
+    exp = (profile.get("experience_years") or "4").strip().rstrip("+")
+    notice = (profile.get("notice_period") or "").strip()
+    notice_note = f" ({notice})" if notice else ""
+    greeting = f"Hi {contact_name.strip().split()[0]}," if contact_name.strip() else f"Hi {company} Team,"
+    sec = (sector or "Noida IT Park").strip()
+
+    templates = [
+        (
+            f"{greeting}\n\n"
+            f"I live close by in Greater Noida and am targeting {role_title} teams around {sec} ({company}). "
+            f"Across {exp}+ years at Tenet Health Edutech and FASPI Enterprises, I have built 15+ ASP.NET Core 8 REST APIs, "
+            f"cut SQL Server 2022 query latency by 60% on Cliniminds LMS (1,000+ users), and handled WinForms/DevExpress ERP modules.\n\n"
+            f"Would you know if your {sec} team has an active .NET opening or employee referral slot right now{notice_note}? "
+            f"Happy to share my resume cleanly.\n\nBest,\n{full_name}"
+        ),
+        (
+            f"{greeting}\n\n"
+            f"Reaching out directly to engineers and hiring leads in {sec} ({company}). I bring {exp}+ years of hands-on "
+            f"production experience in C#, .NET 8, ASP.NET Core Web API, EF Core/Dapper, SQL Server optimization, and Azure DevOps CI/CD.\n\n"
+            f"If your {company} squad in {sec} is hiring backend .NET developers{notice_note}, could I request a quick referral or screening pointer? "
+            f"Appreciate your time.\n\nRegards,\n{full_name}"
+        ),
+        (
+            f"{greeting}\n\n"
+            f"Seeing {company}'s engineering presence in {sec}, I wanted to connect as a local Greater Noida .NET Engineer ({exp}+ yrs). "
+            f"My recent work spans 8 ASP.NET Core microservices (Redis caching, 5,000+ daily requests), SQL Server performance tuning, "
+            f"and enterprise ERP reporting systems.\n\n"
+            f"Are there any open .NET / C# positions at {company} ({sec}) where a referral could help{notice_note}?\n\nThanks,\n{full_name}"
+        ),
+    ]
+    idx = sum(ord(ch) for ch in f"{company}{sec}") % len(templates)
+    return templates[idx]

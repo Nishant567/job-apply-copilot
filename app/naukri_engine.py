@@ -26,6 +26,7 @@ from .personalizer import (
     compute_job_match,
     extract_hr_emails,
     extract_hr_phones,
+    geo_priority_tier,
     parse_skills,
 )
 
@@ -477,8 +478,50 @@ def _is_external_application_confirmed(page: Page) -> bool:
         return False
 
 
+def is_employer_inquiry_form(page: Page) -> str:
+    """Detect corporate B2B 'staffing enquiry / hire talent' forms so personal CVs are never submitted there."""
+    try:
+        form_text = (page.locator("form:visible").first.inner_text(timeout=800) or "").lower()
+    except Exception:
+        return ""
+    if not form_text:
+        return ""
+    b2b_markers = (
+        "official email",
+        "work email",
+        "business email",
+        "hire talent",
+        "looking to hire",
+        "request staffing",
+        "staffing enquiry",
+        "staffing inquiry",
+        "build your dream team",
+        "tell us about your project",
+        "number of employees",
+    )
+    candidate_markers = (
+        "upload resume",
+        "upload cv",
+        "your resume",
+        "attach resume",
+        "attach cv",
+        "apply for this job",
+        "job application",
+        "notice period",
+        "current ctc",
+        "expected ctc",
+        "years of experience",
+    )
+    if any(m in form_text for m in b2b_markers) and not any(c in form_text for c in candidate_markers):
+        return "Employer/B2B staffing enquiry form detected — skipped personal application submit"
+    return ""
+
+
 def _submit_completed_external_form(page: Page) -> tuple[bool, str]:
     """Submit only a visible, valid employer application form with no unanswered required fields."""
+    b2b_reason = is_employer_inquiry_form(page)
+    if b2b_reason:
+        return False, b2b_reason
     issues = _collect_required_form_issues(page)
     if issues:
         return False, f"Required fields need answers: {', '.join(issues[:5])}"
@@ -1096,7 +1139,14 @@ def run_naukri_daily_batch(
                 and j["status"] in ("queued", "discovered")
                 and int(j.get("match_score") or 0) >= threshold
             ]
-        return sorted(rows, key=lambda j: (0 if j.get("apply_type") == "naukri_direct" else 1, -int(j.get("match_score") or 0)))
+        return sorted(
+            rows,
+            key=lambda j: (
+                0 if j.get("apply_type") == "naukri_direct" else 1,
+                geo_priority_tier(j.get("location", ""), j.get("title", ""), j.get("description", "")),
+                -int(j.get("match_score") or 0),
+            ),
+        )
 
     discovery_sweeps = [(2, ""), (3, ""), (1, "Dot Net C# Developer")]
     sweep_idx = 0

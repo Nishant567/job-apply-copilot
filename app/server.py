@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .config import DATA_DIR, DEFAULT_HOST, DEFAULT_PORT, RESUMES_DIR, WEB_DIR, ensure_directories
+from .command_360 import audit_sent_and_replies, build_360_snapshot, seed_daily_followups, seed_it_park_referrals
 from .contact_harvester import HARVEST_SOURCES, harvest_public_web_contacts, harvest_via_google_browser
 from .db import Database
 from .gmail_engine import (
@@ -53,6 +54,7 @@ from .platforms_engine import (
 )
 from .personalizer import (
     compose_human_email,
+    compose_it_park_referral_message,
     compose_linkedin_outreach,
     compute_job_match,
     extract_hr_emails,
@@ -181,6 +183,7 @@ def create_handler(state: AppState):
                         "emails": state.db.list_emails(limit=150),
                         "linkedin_contacts": state.db.list_linkedin_contacts(limit=150),
                         "missing_questions": state.db.list_missing_questions(unresolved_only=True, limit=40),
+                        "snapshot_360": build_360_snapshot(state.db),
                         "session_alerts": [
                             lg for lg in state.db.list_logs(limit=40)
                             if lg.get("channel") == "session_alert"
@@ -197,6 +200,7 @@ def create_handler(state: AppState):
                         "scheduler": state.scheduler.get_status(),
                         "email_batch": dict(state.email_batch_status),
                         "login_statuses": get_saved_portal_logins(db=state.db),
+                        "metrics_360": state.db.get_360_honest_metrics(),
                         "session_alerts": [
                             lg for lg in state.db.list_logs(limit=40)
                             if lg.get("channel") == "session_alert"
@@ -205,6 +209,9 @@ def create_handler(state: AppState):
                         "missing_questions_count": len(state.db.list_missing_questions(unresolved_only=True, limit=40)),
                     }
                 )
+
+            if path == "/api/360/snapshot":
+                return self._send_json({"ok": True, **build_360_snapshot(state.db)})
 
             if path == "/api/missing-questions":
                 return self._send_json(
@@ -224,6 +231,53 @@ def create_handler(state: AppState):
             if path == "/api/jobs/archive-stale":
                 archived = state.db.archive_stale_jobs(days=int(data.get("days", 21)))
                 return self._send_json({"ok": True, "archived": archived})
+
+            if path == "/api/360/audit-sent":
+                audit = audit_sent_and_replies(state.db)
+                return self._send_json({"ok": True, "audit": audit, "snapshot": build_360_snapshot(state.db)})
+
+            if path == "/api/360/followup":
+                if data.get("seed_only"):
+                    added = seed_daily_followups(state.db)
+                    return self._send_json({"ok": True, "added": added, "snapshot": build_360_snapshot(state.db)})
+                fid = data.get("id")
+                if fid is not None:
+                    state.db.update_followup_call(int(fid), data)
+                else:
+                    fid = state.db.add_or_update_followup(data)
+                return self._send_json({"ok": True, "id": fid, "snapshot": build_360_snapshot(state.db)})
+
+            if path == "/api/360/referral":
+                if data.get("seed_only"):
+                    added = seed_it_park_referrals(state.db, state.db.get_profile())
+                    return self._send_json({"ok": True, "added": added, "snapshot": build_360_snapshot(state.db)})
+                rid = data.get("id")
+                if rid is not None:
+                    state.db.update_referral(int(rid), data)
+                else:
+                    profile = state.db.get_profile()
+                    if not (data.get("custom_note") or "").strip():
+                        data["custom_note"] = compose_it_park_referral_message(
+                            profile,
+                            company=str(data.get("company") or ""),
+                            sector=str(data.get("sector") or "Sector 62"),
+                            contact_name=str(data.get("contact_name") or ""),
+                            role_title=str(data.get("role_title") or ".NET / ASP.NET Core Developer"),
+                        )
+                    rid = state.db.add_referral_target(data)
+                return self._send_json({"ok": True, "id": rid, "snapshot": build_360_snapshot(state.db)})
+
+            if path == "/api/360/prep":
+                module_key = str(data.get("module_key") or "").strip()
+                if not module_key:
+                    return self._send_json({"ok": False, "error": "module_key is required"}, HTTPStatus.BAD_REQUEST)
+                state.db.save_prep_progress(
+                    module_key=module_key,
+                    minutes_done=int(data.get("minutes_done") or 0),
+                    completed=bool(data.get("completed", False)),
+                    notes=str(data.get("notes") or ""),
+                )
+                return self._send_json({"ok": True, "snapshot": build_360_snapshot(state.db)})
 
             if path == "/api/autopilot/run":
                 if state.worker.get_status().get("state") in ("running", "waiting_human"):
