@@ -24,7 +24,7 @@ RUN chmod +x /app/entrypoint.sh \
     && mkdir -p /app/data/resumes /app/data/browser_profile /var/log/nginx /var/lib/nginx /run \
     && chmod -R 777 /app/data /var/log/nginx /var/lib/nginx /run
 
-ENV PORT=7860
+ENV PORT=7860 DOCKER_CONTAINER=1
 EXPOSE 7860
 
 CMD ["/app/entrypoint.sh"]

@@ -981,6 +981,8 @@ class BrowserWorker:
         self._playwright = sync_playwright().start()
         headless = os.environ.get("HEADLESS_BROWSER", "").lower() in ("1", "true", "yes")
         is_xvfb = os.environ.get("DISPLAY", "").startswith(":")
+        in_docker = Path("/.dockerenv").is_file() or os.environ.get("DOCKER_CONTAINER", "").lower() in ("1", "true")
+        sandbox_args = ["--no-sandbox", "--disable-setuid-sandbox"] if in_docker else []
         if is_xvfb:
             launch_kwargs: dict[str, Any] = {
                 "user_data_dir": str(BROWSER_PROFILE_DIR),
@@ -994,6 +996,7 @@ class BrowserWorker:
                     "--window-position=8,8",
                     "--window-size=1320,835",
                     "--hide-crash-restore-bubble",
+                    *sandbox_args,
                 ],
             }
         else:
@@ -1006,6 +1009,7 @@ class BrowserWorker:
                     "--disable-blink-features=AutomationControlled",
                     "--start-maximized",
                     "--hide-crash-restore-bubble",
+                    *sandbox_args,
                 ],
             }
         # Prefer real Chrome or Edge so sessions and browser fingerprint look completely natural

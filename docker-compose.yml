@@ -9,6 +9,7 @@ services:
       - TZ=Asia/Kolkata
       - PORT=7860
       - HOST=127.0.0.1
+      - DOCKER_CONTAINER=1
       - ENABLE_CLOUD_SCHEDULER=true
       - SCHEDULE_HOUR_IST=10
       - HEADLESS_BROWSER=false
@@ -19,3 +20,14 @@ services:
     volumes:
       - ./data:/app/data
     shm_size: "1gb"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:7860/api/auth-status >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s

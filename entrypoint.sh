@@ -27,6 +27,7 @@ pkill -9 -x websockify || true
 pkill -9 -x fluxbox || true
 pkill -9 -f "python.*run\.py" || true
 rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 /tmp/copilot-nginx.pid
+rm -f "$SCRIPT_DIR/data/browser_profile/SingletonLock" "$SCRIPT_DIR/data/browser_profile/SingletonSocket" "$SCRIPT_DIR/data/browser_profile/SingletonCookie"
 sleep 1
 
 # Start virtual X screen so Chrome runs as a real headed browser (anti-bot safe)
