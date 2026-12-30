@@ -209,13 +209,13 @@ def _audit_via_imap(db: Database) -> dict[str, Any]:
                 typ_b, data_b = imap.search(None, "SINCE", since_7d, "FROM", "mailer-daemon")
                 if typ_b == "OK" and data_b and data_b[0]:
                     for msg_num in data_b[0].split()[-15:]:
-                        ftyp, fdata = imap.fetch(msg_num, "(RFC822.TEXT HEADER.FIELDS (SUBJECT FROM DATE))")
+                        ftyp, fdata = imap.fetch(msg_num, "(BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)] BODY.PEEK[TEXT]<0.1500>)")
                         if ftyp == "OK" and fdata:
-                            raw_hdr = b"".join(p[1] for p in fdata if isinstance(p, tuple))
+                            raw_hdr = b"\n".join(p[1] for p in fdata if isinstance(p, tuple))
                             msg_obj = message_from_bytes(raw_hdr)
                             subj = _decode_mime_header(msg_obj.get("Subject", ""))
-                            body_preview = raw_hdr.decode("utf-8", errors="ignore")[:700].replace("\r", " ").replace("\n", " ")
-                            bounce_snippets.append(f"{subj}: {body_preview[:240]}")
+                            body_preview = raw_hdr.decode("utf-8", errors="ignore")[:900].replace("\r", " ").replace("\n", " ")
+                            bounce_snippets.append(f"{subj}: {body_preview[:300]}")
 
                 typ_r, data_r = imap.search(None, "SINCE", since_2d)
                 if typ_r == "OK" and data_r and data_r[0]:
