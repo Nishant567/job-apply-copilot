@@ -1481,6 +1481,48 @@ class CopilotTests(unittest.TestCase):
             self.assertEqual(snap["metrics"]["followups_done_today"], 1)
             self.assertEqual(snap["metrics"]["prep_minutes_today"], 30)
 
+    def test_gemini_ai_brain_tailored_email_and_custom_qa_fallback(self) -> None:
+        from unittest.mock import patch
+        from app.naukri_engine import _resolve_chatbot_answer
+        from app.personalizer import compose_human_email
+
+        prof = {
+            "full_name": "Nishant Upadhyay",
+            "email": "nishant@example.com",
+            "target_role": "ASP.NET Core Developer",
+            "experience_years": "4",
+            "tech_stack": "C#, ASP.NET Core 8, SQL Server, Azure",
+            "gemini_api_key": "fake-gemini-key",
+        }
+
+        class _FakeResp:
+            status_code = 200
+
+            def __init__(self, text: str) -> None:
+                self._text = text
+
+            def json(self) -> dict:
+                return {"candidates": [{"content": {"parts": [{"text": self._text}]}}]}
+
+        with patch("app.ai_brain.requests.post", return_value=_FakeResp('{"subject": "ASP.NET Core Backend Role at Acme", "body": "' + ("x" * 95) + '"}')):
+            subj, body = compose_human_email(prof, "Priya", "Acme", ".NET 8 Developer", ["C#"], "ERP API role")
+            self.assertEqual(subj, "ASP.NET Core Backend Role at Acme")
+            self.assertEqual(len(body), 95)
+
+        with patch("app.ai_brain.requests.post", return_value=_FakeResp("4 years building REST APIs in ASP.NET Core.")):
+            ans = _resolve_chatbot_answer("Briefly describe your REST API experience?", prof)
+            self.assertIn("REST APIs", ans)
+
+        # Compliance/visa questions must NEVER reach AI and stay strictly blocked
+        with patch("app.ai_brain.requests.post", return_value=_FakeResp("Yes")):
+            self.assertEqual(_resolve_chatbot_answer("Do you require visa sponsorship?", prof), "")
+
+        # Graceful fallback to template when AI fails/returns garbage
+        with patch("app.ai_brain.requests.post", side_effect=RuntimeError("offline")):
+            subj2, body2 = compose_human_email(prof, "Priya", "Acme", ".NET 8 Developer", ["C#"], "ERP API role")
+            self.assertIn("Acme", subj2)
+            self.assertIn("Nishant Upadhyay", body2)
+
 
 if __name__ == "__main__":
     unittest.main()

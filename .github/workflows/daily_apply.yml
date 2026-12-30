@@ -50,6 +50,7 @@ jobs:
           RESUME_SUMMARY: ${{ secrets.RESUME_SUMMARY }}
           RESUME_PDF_B64: ${{ secrets.RESUME_PDF_B64 }}
           CLOUD_SESSION_B64: ${{ secrets.CLOUD_SESSION_B64 }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ENABLE_CLOUD_PORTALS: ${{ vars.ENABLE_CLOUD_PORTALS || 'false' }}
           CODESPACE_DASHBOARD_URL: ${{ vars.CODESPACE_DASHBOARD_URL || '' }}
         run: |

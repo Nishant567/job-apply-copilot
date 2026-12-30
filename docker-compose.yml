@@ -1,0 +1,21 @@
+services:
+  job-copilot:
+    build: .
+    container_name: daily-job-apply-studio
+    restart: unless-stopped
+    ports:
+      - "7860:7860"
+    environment:
+      - TZ=Asia/Kolkata
+      - PORT=7860
+      - HOST=127.0.0.1
+      - ENABLE_CLOUD_SCHEDULER=true
+      - SCHEDULE_HOUR_IST=10
+      - HEADLESS_BROWSER=false
+      - COPILOT_ACCESS_PIN=${COPILOT_ACCESS_PIN:-}
+      - GMAIL_USER=${GMAIL_USER:-}
+      - GMAIL_APP_PASSWORD=${GMAIL_APP_PASSWORD:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    volumes:
+      - ./data:/app/data
+    shm_size: "1gb"

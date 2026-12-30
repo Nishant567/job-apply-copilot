@@ -74,6 +74,7 @@ def _hydrate_profile_from_env(db: Database) -> dict[str, Any]:
         "LINKEDIN_URL": "linkedin_url",
         "GITHUB_URL": "github_url",
         "RESUME_SUMMARY": "resume_summary",
+        "GEMINI_API_KEY": "gemini_api_key",
     }
     for env_key, field in env_map.items():
         val = (os.environ.get(env_key) or "").strip()

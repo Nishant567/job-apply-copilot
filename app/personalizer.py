@@ -502,8 +502,26 @@ def compose_human_email(
     role_title: str,
     matched_skills: list[str] | None = None,
     job_context: str = "",
+    use_ai: bool = True,
 ) -> tuple[str, str]:
-    """Generate a natural, human-written job application email matching the user's Sent box style."""
+    """Generate a natural, human-written job application email (Gemini AI when configured, template fallback)."""
+    if use_ai:
+        try:
+            from .ai_brain import generate_ai_tailored_email
+
+            ai_res = generate_ai_tailored_email(
+                profile,
+                recipient_name=recipient_name,
+                company=company,
+                role_title=role_title,
+                job_context=job_context,
+                matched_skills=matched_skills,
+            )
+            if ai_res:
+                return ai_res
+        except Exception:
+            pass
+
     full_name = (profile.get("full_name") or "Candidate").strip()
     raw_target = (profile.get("target_role") or "Software Developer").strip()
     primary_role = re.split(r"\s*/\s*", raw_target)[0].strip() or "Software Developer"
@@ -756,8 +774,25 @@ def compose_it_park_referral_message(
     sector: str,
     contact_name: str = "",
     role_title: str = ".NET / ASP.NET Core Developer",
+    use_ai: bool = True,
 ) -> str:
     """Generate a distinct, non-generic IT Park referral / hiring-team outreach note."""
+    if use_ai:
+        try:
+            from .ai_brain import generate_ai_referral_note
+
+            ai_msg = generate_ai_referral_note(
+                profile,
+                company=company,
+                sector=sector,
+                contact_name=contact_name,
+                role_title=role_title,
+            )
+            if ai_msg:
+                return ai_msg
+        except Exception:
+            pass
+
     full_name = (profile.get("full_name") or "Nishant Upadhyay").strip()
     exp = (profile.get("experience_years") or "4").strip().rstrip("+")
     notice = (profile.get("notice_period") or "").strip()

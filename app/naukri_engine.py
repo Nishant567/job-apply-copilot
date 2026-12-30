@@ -892,6 +892,14 @@ def _resolve_chatbot_answer(
         return "Yes"
     if any(k in q for k in ("do you have experience", "are you proficient", "have you worked")) and any(t in q for t in (".net", "asp.net", "c#", "sql", "mvc", "web api")):
         return "Yes"
+    try:
+        from .ai_brain import answer_custom_form_question_ai
+
+        ai_ans = answer_custom_form_question_ai(q_text, profile)
+        if ai_ans:
+            return ai_ans
+    except Exception:
+        pass
     return ""
 
 

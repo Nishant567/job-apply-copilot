@@ -468,6 +468,7 @@ function fillProfileForm() {
   setVal("pf-summary", p.resume_summary);
   setVal("pf-gmail-mode", p.gmail_mode || "auto");
   setVal("pf-app-pass", p.gmail_app_password);
+  setVal("pf-gemini-key", p.gemini_api_key);
   setVal("pf-lim-gmail", p.daily_gmail_limit ?? 10);
   setVal("pf-lim-naukri", p.daily_naukri_limit ?? 10);
   setVal("pf-lim-linkedin", p.daily_linkedin_limit ?? 7);
@@ -580,7 +581,9 @@ function render360Plan() {
 
   const strip = document.getElementById("metrics-360-strip");
   if (strip) {
+    const aiActive = Boolean((state.profile?.gemini_api_key || "").trim());
     strip.innerHTML = [
+      `<span class="funnel-pill">AI Brain: <strong>${aiActive ? "Gemini Active" : "Rules Only"}</strong></span>`,
       `<span class="funnel-pill">Portal Applied Today: <strong>${m.portal_applied_today ?? 0} / ${m.portal_target_today ?? 9}</strong></span>`,
       `<span class="funnel-pill">Unsubmitted / Needs Review: <strong>${m.needs_human_unsubmitted ?? 0}</strong></span>`,
       `<span class="funnel-pill">Verified Sent Emails: <strong>${m.emails_sent_total ?? 0}</strong> (${m.emails_with_resume_total ?? 0} w/ Resume)</span>`,

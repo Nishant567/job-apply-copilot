@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     description TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'discovered',
     notes TEXT NOT NULL DEFAULT '',
+    gemini_api_key TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     applied_at TEXT DEFAULT NULL
 );
@@ -92,6 +93,7 @@ CREATE TABLE IF NOT EXISTS email_queue (
     status TEXT NOT NULL DEFAULT 'pending_review',
     send_method TEXT NOT NULL DEFAULT '',
     error_msg TEXT NOT NULL DEFAULT '',
+    gemini_api_key TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     sent_at TEXT DEFAULT NULL,
     FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE SET NULL
@@ -110,6 +112,7 @@ CREATE TABLE IF NOT EXISTS linkedin_contacts (
     message_text TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'discovered',
     error_msg TEXT NOT NULL DEFAULT '',
+    gemini_api_key TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     sent_at TEXT DEFAULT NULL
 );
@@ -276,6 +279,8 @@ class Database:
                 conn.execute("ALTER TABLE profile ADD COLUMN min_naukri_match_score INTEGER NOT NULL DEFAULT 60")
             if "linkedin_audience" not in prof_cols:
                 conn.execute("ALTER TABLE profile ADD COLUMN linkedin_audience TEXT NOT NULL DEFAULT 'connections_and_followers'")
+            if "gemini_api_key" not in prof_cols:
+                conn.execute("ALTER TABLE profile ADD COLUMN gemini_api_key TEXT NOT NULL DEFAULT ''")
 
             li_cols = {r["name"] for r in conn.execute("PRAGMA table_info(linkedin_contacts)").fetchall()}
             if "relationship" not in li_cols:
@@ -332,6 +337,7 @@ class Database:
             "resume_summary",
             "gmail_mode",
             "gmail_app_password",
+            "gemini_api_key",
             "daily_gmail_limit",
             "daily_naukri_limit",
             "daily_linkedin_limit",
