@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .db import Database
-from .human_browser import BrowserWorker
+from .human_browser import BrowserWorker, ensure_alive_page
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -69,7 +69,7 @@ class DailyCloudScheduler:
         from app.human_browser import get_saved_portal_logins
         from app.linkedin_engine import run_linkedin_daily_batch, search_linkedin_hiring_posts, search_linkedin_people
         from app.naukri_engine import refresh_naukri_profile, run_naukri_daily_batch
-        from app.platforms_engine import run_multiplatform_daily_batch, search_all_platforms
+        from app.platforms_engine import PLATFORM_SPECS, run_multiplatform_daily_batch, search_all_platforms
 
         today_ist = datetime.now(IST).strftime("%Y-%m-%d")
         self.db.archive_stale_jobs(days=21)
@@ -102,11 +102,16 @@ class DailyCloudScheduler:
                     self.human_gates.append(prompt)
                 return False
 
+            def recover_page(self) -> Any:
+                return self.inner.recover_page()
+
         def _cloud_browser_job(page, worker):
             nonlocal portal_report
             proxy = _UnattendedWorkerProxy(worker)
             try:
+                page = ensure_alive_page(page, proxy)
                 ref_res = refresh_naukri_profile(page, proxy, self.db)  # type: ignore[arg-type]
+                page = ensure_alive_page(page, proxy)
                 p_sum = search_all_platforms(
                     page,
                     proxy,  # type: ignore[arg-type]
@@ -114,6 +119,7 @@ class DailyCloudScheduler:
                     platforms=all_portals,
                     max_per_platform=8,
                 )
+                page = ensure_alive_page(page, proxy)
                 n_app = run_naukri_daily_batch(page, proxy, self.db)  # type: ignore[arg-type]
                 active_portals = [
                     s["key"]
@@ -122,6 +128,22 @@ class DailyCloudScheduler:
                     and s["key"] in PLATFORM_DAILY_LIMITS
                     and s["key"] != "naukri"
                 ]
+                min_score = int(profile.get("min_naukri_match_score") or 60)
+                ready_high_sources = {
+                    job.get("source")
+                    for job in self.db.list_jobs(limit=400)
+                    if job.get("status") in ("discovered", "queued")
+                    and int(job.get("match_score") or 0) >= max(45, min_score - 15)
+                }
+                for key, spec in PLATFORM_SPECS.items():
+                    if (
+                        key != "naukri"
+                        and key in PLATFORM_DAILY_LIMITS
+                        and spec.mode == "direct_apply"
+                        and key in ready_high_sources
+                        and key not in active_portals
+                    ):
+                        active_portals.append(key)
                 available_sources = {
                     job.get("source") for job in self.db.list_jobs(limit=400)
                     if job.get("status") in ("discovered", "queued")
@@ -130,6 +152,7 @@ class DailyCloudScheduler:
                     source for source in ("remotive", "remoteok", "arbeitnow", "himalayas", "weworkremotely", "jobicy")
                     if source in available_sources and source not in active_portals
                 )
+                page = ensure_alive_page(page, proxy)
                 mp_app = (
                     run_multiplatform_daily_batch(page, proxy, self.db, platforms=active_portals)  # type: ignore[arg-type]
                     if active_portals
@@ -137,7 +160,9 @@ class DailyCloudScheduler:
                 )
                 naukri_cnt = int(n_app.get("applied") or 0)
                 by_platform = {"naukri": naukri_cnt, **(mp_app.get("by_platform") or {})}
+                page = ensure_alive_page(page, proxy)
                 g_harv = harvest_via_google_browser(page, proxy, self.db, max_per_source=5)  # type: ignore[arg-type]
+                page = ensure_alive_page(page, proxy)
                 l_posts = search_linkedin_hiring_posts(page, proxy, self.db, max_posts=10)  # type: ignore[arg-type]
                 search_linkedin_people(page, proxy, self.db, max_people=7)  # type: ignore[arg-type]
                 l_sent = run_linkedin_daily_batch(page, proxy, self.db)  # type: ignore[arg-type]

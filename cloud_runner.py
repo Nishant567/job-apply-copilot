@@ -261,13 +261,13 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
         from playwright.sync_api import sync_playwright
         from playwright_stealth import Stealth
         from app.config import PLATFORM_DAILY_LIMITS
-        from app.human_browser import decode_storage_state_b64, get_saved_portal_logins
+        from app.human_browser import decode_storage_state_b64, ensure_alive_page, get_saved_portal_logins
         from app.linkedin_engine import (
             run_linkedin_daily_batch,
             search_linkedin_hiring_posts,
             search_linkedin_people,
         )
-        from app.platforms_engine import run_multiplatform_daily_batch, search_all_platforms
+        from app.platforms_engine import PLATFORM_SPECS, run_multiplatform_daily_batch, search_all_platforms
     except Exception as exc:
         return {"ran": False, "reason": f"Playwright unavailable: {exc}"}
 
@@ -298,11 +298,28 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
                 platforms=search_portals,
                 max_per_platform=8,
             )
+            page = ensure_alive_page(page, adapter)
             logged_in_apply_portals = [
                 s["key"]
                 for s in get_saved_portal_logins(db=db)
                 if s.get("logged_in") and s["key"] in PLATFORM_DAILY_LIMITS
             ] or ["naukri", "shine", "cutshort", "hirist", "foundit", "naukrigulf"]
+            profile = db.get_profile()
+            min_score = int(profile.get("min_naukri_match_score") or 60)
+            ready_high_sources = {
+                job.get("source")
+                for job in db.list_jobs(limit=400)
+                if job.get("status") in ("discovered", "queued")
+                and int(job.get("match_score") or 0) >= max(45, min_score - 15)
+            }
+            for key, spec in PLATFORM_SPECS.items():
+                if (
+                    key in PLATFORM_DAILY_LIMITS
+                    and spec.mode == "direct_apply"
+                    and key in ready_high_sources
+                    and key not in logged_in_apply_portals
+                ):
+                    logged_in_apply_portals.append(key)
             available_sources = {
                 job.get("source") for job in db.list_jobs(limit=400)
                 if job.get("status") in ("discovered", "queued")
@@ -317,6 +334,7 @@ def run_cloud_browser_portals(db: Database) -> dict[str, Any]:
                 db,
                 platforms=logged_in_apply_portals,
             )
+            page = ensure_alive_page(page, adapter)
             linkedin_posts = search_linkedin_hiring_posts(page, adapter, db, max_posts=10)  # type: ignore[arg-type]
             search_linkedin_people(page, adapter, db, max_people=7)  # type: ignore[arg-type]
             li_res = run_linkedin_daily_batch(page, adapter, db)  # type: ignore[arg-type]

@@ -14,6 +14,7 @@ from .db import Database
 from .human_browser import (
     BrowserWorker,
     detect_human_gate,
+    ensure_alive_page,
     human_click,
     human_delay,
     human_scroll,
@@ -74,12 +75,21 @@ def search_naukri_jobs(
     profile = db.get_profile()
     search_url = build_naukri_search_url(profile, page_num=page_num, query_override=query_override)
     worker.set_progress(0, max_jobs, f"Opening Naukri job search (page {page_num})...")
+    page = ensure_alive_page(page, worker)
     try:
         page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
     except Exception as exc:
-        msg = "Naukri search timed out — retrying or skipping safely"
-        db.log_activity("naukri", "Job search timeout", "warn", str(exc)[:160])
-        return {"found": 0, "error": msg}
+        if "closed" in str(exc).lower():
+            try:
+                page = ensure_alive_page(page, worker)
+                page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
+                exc = None  # type: ignore[assignment]
+            except Exception as retry_exc:
+                exc = retry_exc
+        if exc is not None:
+            msg = "Naukri search timed out — retrying or skipping safely"
+            db.log_activity("naukri", "Job search timeout", "warn", str(exc)[:160])
+            return {"found": 0, "error": msg}
     human_delay(2.0, 3.8)
 
     gate = detect_human_gate(page)
@@ -440,15 +450,29 @@ def _collect_required_form_issues(page: Page) -> list[str]:
 
 
 def _is_external_application_confirmed(page: Page) -> bool:
-    """Recognize a positive application confirmation on common employer ATS pages."""
+    """Recognize a positive application confirmation on common English & German employer ATS pages."""
     url = (page.url or "").lower()
-    if any(token in url for token in ("application-submitted", "application_submitted", "thank-you-for-applying", "thank_you_for_applying", "application-confirmation", "application_confirmation")):
+    if any(
+        token in url
+        for token in (
+            "application-submitted",
+            "application_submitted",
+            "thank-you-for-applying",
+            "thank_you_for_applying",
+            "application-confirmation",
+            "application_confirmation",
+            "/danke",
+            "/erfolgreich",
+            "/confirmation",
+            "/submitted",
+        )
+    ):
         return True
     try:
         confirmation = page.locator(
-            "text=/application submitted|application received|we have received your application|successfully applied|thanks for applying|thank you for applying|thank you for submitting|application complete|your application has been submitted/i"
+            "text=/application submitted|application received|we have received your application|successfully applied|successfully submitted|thanks for applying|thank you for applying|thank you for submitting|application complete|your application has been submitted|vielen dank|danke f(?:ue|ü)r (?:deine|ihre) bewerbung|bewerbung eingegangen|bewerbung wurde gesendet|bewerbung erfolgreich|erfolgreich beworben|erfolgreich (?:ue|ü)bermittelt|wir haben (?:deine|ihre) bewerbung erhalten/i"
         ).first
-        return confirmation.is_visible(timeout=1800)
+        return confirmation.is_visible(timeout=2000)
     except Exception:
         return False
 
@@ -486,7 +510,11 @@ def _submit_completed_external_form(page: Page) -> tuple[bool, str]:
             if not own_form_valid:
                 return False, "The application form failed browser validation"
             human_click(page, button)
-            human_delay(1.5, 2.5)
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=4000)
+            except Exception:
+                pass
+            human_delay(2.0, 3.0)
             return True, "Final application submit was clicked; checking for confirmation"
     except Exception as exc:
         return False, f"Could not safely submit the form: {str(exc)[:100]}"
@@ -536,11 +564,20 @@ def apply_single_job(
 
     profile = db.get_profile()
     worker.set_progress(0, 1, f"Opening {job['title']} at {job['company']}...")
+    page = ensure_alive_page(page, worker)
     try:
         page.goto(job["job_url"], wait_until="domcontentloaded", timeout=35000)
     except Exception as exc:
-        db.update_job_status(job_id, "needs_human", f"Timeout opening job: {str(exc)[:100]}")
-        return {"ok": False, "error": str(exc)[:120]}
+        if "closed" in str(exc).lower():
+            try:
+                page = ensure_alive_page(page, worker)
+                page.goto(job["job_url"], wait_until="domcontentloaded", timeout=35000)
+                exc = None  # type: ignore[assignment]
+            except Exception as retry_exc:
+                exc = retry_exc
+        if exc is not None:
+            db.update_job_status(job_id, "needs_human", f"Timeout opening job: {str(exc)[:100]}")
+            return {"ok": False, "error": str(exc)[:120]}
     human_delay(2.0, 3.8)
 
     gate = detect_human_gate(page)
@@ -1065,6 +1102,7 @@ def run_naukri_daily_batch(
     sweep_idx = 0
 
     while applied_count < target and not worker.should_stop() and not blocked:
+        page = ensure_alive_page(page, worker)
         pool = _collect_pool(min_score)
         if not pool and applied_count < min_goal and not job_ids:
             # Replenish with next Naukri pages / alternate .NET query before relaxing threshold
@@ -1082,6 +1120,7 @@ def run_naukri_daily_batch(
         for job in pool:
             if applied_count >= target or worker.should_stop():
                 break
+            page = ensure_alive_page(page, worker)
             jid = int(job["id"])
             attempted_ids.add(jid)
             if not job_ids and db.is_company_or_hr_on_cooldown(company=job.get("company", ""), days=30):

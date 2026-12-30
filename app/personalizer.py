@@ -45,6 +45,16 @@ IGNORED_EMAIL_DOMAINS = {
     "nuget.org",
     "nexthire-ai.com",
     "nexthireconsulting.com",
+    "w3schools.com",
+    "geeksforgeeks.org",
+    "tutorialspoint.com",
+    "javatpoint.com",
+    "stackoverflow.com",
+    "stackexchange.com",
+    "freecodecamp.org",
+    "mozilla.org",
+    "mdn.mozilla.org",
+    "programiz.com",
 }
 
 IGNORED_EMAIL_EXTENSIONS = (
@@ -84,6 +94,16 @@ IGNORED_EMAIL_PREFIXES = (
     "eeo",
     "gdpr",
     "compliance",
+    "maps",
+    "sales",
+    "help",
+    "billing",
+    "marketing",
+    "press",
+    "media",
+    "editor",
+    "newsletter",
+    "editorial",
 )
 
 

@@ -116,16 +116,53 @@ def build_google_search_url(query: str, recent_month: bool = True) -> str:
 
 
 def _is_relevant_tech_post(profile: dict[str, Any], text: str, title: str = "", url: str = "") -> bool:
-    """Filter out unrelated spam or non-hiring docs/repo pages while keeping genuine tech job posts."""
+    """Filter out unrelated spam or non-hiring docs/tutorial/repo pages while keeping genuine tech job posts."""
     combined = f"{title} {text}".lower()
     url_low = (url or "").lower()
-    hiring_signals = ("hiring", "vacancy", "opening", "career", "recruit", "apply", "send resume", "share resume", "send cv", "share cv", "job", "walk-in")
-    # GitHub/foundation docs often carry generic contact emails without actually hiring
-    if any(host in url_low for host in ("github.com/", "dotnetfoundation.org", "learn.microsoft.com")):
-        if not any(sig in combined for sig in hiring_signals):
-            return False
+    hiring_signals = (
+        "hiring",
+        "vacancy",
+        "opening",
+        "openings",
+        "career",
+        "careers",
+        "recruit",
+        "recruiting",
+        "apply",
+        "send resume",
+        "share resume",
+        "send cv",
+        "share cv",
+        "send your cv",
+        "mail your cv",
+        "job description",
+        "walk-in",
+        "immediate joiner",
+        "who's hiring",
+        "looking for",
+    )
+    has_hiring_signal = any(sig in combined for sig in hiring_signals)
+    if not has_hiring_signal:
+        return False
 
-    # Reject generic marketing site homepages carrying only generic info@ contact addresses
+    # Docs/tutorials/repos often carry generic contact emails without actually hiring
+    blocked_non_job_markers = (
+        "github.com/",
+        "dotnetfoundation.org",
+        "learn.microsoft.com",
+        "w3schools.com",
+        "geeksforgeeks.org",
+        "tutorialspoint.com",
+        "javatpoint.com",
+        "stackoverflow.com",
+        "freecodecamp.org",
+        "/tutorial",
+        "/docs/",
+    )
+    if any(marker in url_low for marker in blocked_non_job_markers):
+        return False
+
+    # Reject generic marketing site homepages carrying only generic contact addresses
     parsed_path = urlparse(url or "").path.strip("/")
     if not parsed_path and not any(sig in combined for sig in ("send resume", "share resume", "apply now", "we are hiring", "we're hiring", "job opening")):
         return False

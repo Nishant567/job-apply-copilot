@@ -1056,6 +1056,21 @@ class BrowserWorker:
         except Exception:
             pass
 
+    def recover_page(self) -> Page:
+        """Return an open responsive Page, opening a new tab or relaunching Chromium if closed."""
+        if self._context is not None:
+            try:
+                for p in list(self._context.pages):
+                    if not p.is_closed():
+                        self._page = p
+                        return self._page
+                self._page = self._context.new_page()
+                return self._page
+            except Exception:
+                pass
+        self._close_browser()
+        return self._ensure_browser()
+
     def _close_browser(self) -> None:
         try:
             if self._context:
@@ -1096,3 +1111,32 @@ class BrowserWorker:
                 )
             finally:
                 self._task_queue.task_done()
+
+
+def ensure_alive_page(page: Any, worker: Any | None = None) -> Any:
+    """Return page if open, otherwise recover a live Playwright Page cleanly."""
+    if page is not None:
+        try:
+            closed = page.is_closed() if hasattr(page, "is_closed") else False
+            if closed is not True:
+                return page
+        except Exception:
+            pass
+    if worker is not None and hasattr(worker, "recover_page"):
+        try:
+            recovered = worker.recover_page()
+            if recovered is not None:
+                return recovered
+        except Exception:
+            pass
+    if page is not None:
+        try:
+            ctx = getattr(page, "context", None)
+            if ctx is not None:
+                for p in list(ctx.pages):
+                    if not p.is_closed():
+                        return p
+                return ctx.new_page()
+        except Exception:
+            pass
+    return page

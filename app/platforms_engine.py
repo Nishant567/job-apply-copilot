@@ -14,6 +14,7 @@ from .db import Database
 from .human_browser import (
     BrowserWorker,
     detect_human_gate,
+    ensure_alive_page,
     human_click,
     human_delay,
     human_scroll,
@@ -389,13 +390,23 @@ def search_platform_jobs(
     profile = db.get_profile()
     url = build_platform_search_url(platform_key, profile)
     worker.set_progress(0, max_jobs, f"Searching {spec.label}...")
+    page = ensure_alive_page(page, worker)
     try:
         page.goto(url, wait_until="domcontentloaded", timeout=22000)
     except Exception as exc:
-        msg = f"{spec.label} skipped (slow or blocked response)"
-        db.log_activity(platform_key, f"{spec.label} search", "warn", str(exc)[:160])
-        worker.set_progress(0, max_jobs, msg)
-        return {"found": 0, "skipped": True, "error": msg}
+        if "closed" in str(exc).lower():
+            try:
+                page = ensure_alive_page(page, worker)
+                page.goto(url, wait_until="domcontentloaded", timeout=22000)
+            except Exception as retry_exc:
+                exc = retry_exc
+            else:
+                exc = None  # type: ignore[assignment]
+        if exc is not None:
+            msg = f"{spec.label} skipped (slow or blocked response)"
+            db.log_activity(platform_key, f"{spec.label} search", "warn", str(exc)[:160])
+            worker.set_progress(0, max_jobs, msg)
+            return {"found": 0, "skipped": True, "error": msg}
     human_delay(2.0, 3.8)
 
     gate = detect_human_gate(page)
@@ -621,6 +632,7 @@ def search_all_platforms(
     for key in targets:
         if worker.should_stop():
             break
+        page = ensure_alive_page(page, worker)
         res = search_platform_jobs(page, worker, db, key, max_jobs=max_per_platform, skip_on_gate=True)
         summary[key] = int(res.get("found") or 0)
         if not worker.should_stop():
@@ -674,11 +686,20 @@ def apply_platform_job(
 
     profile = db.get_profile()
     worker.set_progress(0, 1, f"Opening {job['title']} ({portal_label})...")
+    page = ensure_alive_page(page, worker)
     try:
         page.goto(job["job_url"], wait_until="domcontentloaded", timeout=35000)
     except Exception as exc:
-        db.update_job_status(job_id, "needs_human", f"Page load issue on {portal_label}: {str(exc)[:100]}")
-        return {"ok": False, "error": str(exc)[:120]}
+        if "closed" in str(exc).lower():
+            try:
+                page = ensure_alive_page(page, worker)
+                page.goto(job["job_url"], wait_until="domcontentloaded", timeout=35000)
+                exc = None  # type: ignore[assignment]
+            except Exception as retry_exc:
+                exc = retry_exc
+        if exc is not None:
+            db.update_job_status(job_id, "needs_human", f"Page load issue on {portal_label}: {str(exc)[:100]}")
+            return {"ok": False, "error": str(exc)[:120]}
     human_delay(2.0, 3.5)
 
     expired = is_job_expired_or_closed(page)
@@ -772,16 +793,29 @@ def apply_platform_job(
     except Exception:
         pass
 
+    def _cleanup_popup() -> None:
+        if target_page is not page:
+            try:
+                if not target_page.is_closed():
+                    target_page.close()
+            except Exception:
+                pass
+
     # 1. Login / OTP gate triggered by Apply click
     post_login = is_login_wall(target_page)
     post_gate = detect_human_gate(target_page)
     if post_login or post_gate:
         reason = post_login or post_gate or "Verification required"
+        if post_login and is_external_feed:
+            db.update_job_status(job_id, "needs_human", f"Employer site requires account/login ({reason})")
+            _cleanup_popup()
+            return {"ok": False, "needs_human": True, "error": reason}
         if post_login:
             db.set_portal_verification(source, False, reason)
         db.log_activity("session_alert", f"{portal_label} blocked apply", "warn", reason)
         db.update_job_status(job_id, "needs_human", reason)
         if not worker.wait_for_human(f"{portal_label} paused: {reason} Please complete it in browser, then click Resume."):
+            _cleanup_popup()
             return {"ok": False, "login_required": bool(post_login), "gate": bool(post_gate), "stopped": bool(worker.should_stop())}
 
     # 2. Check inline/modal confirmation (e.g., 1-click Apply when logged in)
@@ -790,6 +824,7 @@ def apply_platform_job(
             db.set_portal_verification(source, True, f"Verified active session on {portal_label}")
         db.update_job_status(job_id, "applied", f"Applied cleanly on {portal_label}")
         db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
+        _cleanup_popup()
         return {"ok": True, "status": "applied"}
 
     # 3. Handle quick chatbot/form if modal or external ATS opened
@@ -799,6 +834,7 @@ def apply_platform_job(
             db.set_portal_verification(source, True, f"Verified active session on {portal_label}")
         db.update_job_status(job_id, "applied", f"Applied via {portal_label} after Q&A")
         db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
+        _cleanup_popup()
         return {"ok": True, "status": "applied"}
 
     filled = _autofill_external_company_form(target_page, profile, db=db)
@@ -814,6 +850,7 @@ def apply_platform_job(
             db.set_portal_verification(source, True, f"Application confirmed on {portal_label}")
         db.update_job_status(job_id, "applied", f"Application confirmed on {portal_label}")
         db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
+        _cleanup_popup()
         return {"ok": True, "status": "applied", "mode": "company_site"}
 
     note_parts = [f"Auto-filled {filled} fields"]
@@ -833,9 +870,12 @@ def apply_platform_job(
         if _is_external_application_confirmed(target_page):
             db.update_job_status(job_id, "applied", f"Application confirmed on {portal_label}")
             db.log_activity(source, f"Applied: {job['title']}", "success", job.get("company", ""))
+            _cleanup_popup()
             return {"ok": True, "status": "applied"}
         db.update_job_status(job_id, "needs_human", "User resumed, but no application confirmation was detected")
+        _cleanup_popup()
         return {"ok": False, "needs_human": True, "error": "No application confirmation was detected after resume."}
+    _cleanup_popup()
     return {"ok": False, "stopped": bool(worker.should_stop()), "needs_human": True}
 
 
@@ -885,6 +925,7 @@ def run_multiplatform_daily_batch(
         searched_fresh = False
 
         while src_applied < target and not worker.should_stop() and src not in blocked_sources:
+            page = ensure_alive_page(page, worker)
             pool = _gather_for(src, min_score, tried_ids)
             if not pool and src_applied < min_goal and not searched_fresh and src != "naukri":
                 searched_fresh = True
@@ -898,6 +939,7 @@ def run_multiplatform_daily_batch(
             for job in pool:
                 if src_applied >= target or worker.should_stop():
                     break
+                page = ensure_alive_page(page, worker)
                 jid = int(job["id"])
                 tried_ids.add(jid)
                 if db.is_company_or_hr_on_cooldown(company=job.get("company", ""), days=30):

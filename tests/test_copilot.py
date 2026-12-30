@@ -1394,6 +1394,49 @@ class CopilotTests(unittest.TestCase):
             self.assertTrue(_is_external_application_confirmed(page))
             browser.close()
 
+    def test_closed_page_recovery_url_dedupe_tutorial_filter_and_german_confirm(self) -> None:
+        from app.contact_harvester import _is_relevant_tech_post
+        from app.db import canonical_job_url
+        from app.human_browser import ensure_alive_page
+        from app.naukri_engine import _is_external_application_confirmed
+        from app.personalizer import extract_hr_emails
+        from playwright.sync_api import sync_playwright
+
+        # 1. Closed page auto-recovery via worker.recover_page
+        class _DeadPage:
+            def is_closed(self) -> bool:
+                return True
+
+        class _Worker:
+            def recover_page(self) -> str:
+                return "alive_page"
+
+        self.assertEqual(ensure_alive_page(_DeadPage(), _Worker()), "alive_page")
+
+        # 2. Tracking param canonicalization preserves job IDs
+        u1 = "https://www.shine.com/jobs/net-dev/acme/20184741?jobtype=cr&position_in_results=4"
+        u2 = "https://www.shine.com/jobs/net-dev/acme/20184741?jobtype=rs&position_in_results=9"
+        self.assertEqual(canonical_job_url(u1), canonical_job_url(u2))
+        self.assertIn("jk=abc123", canonical_job_url("https://in.indeed.com/viewjob?jk=abc123&utm_source=feed"))
+
+        # 3. Tutorial/support filtering blocks W3Schools & maps@/help@/sales@
+        prof = {"target_role": "ASP.NET Core Developer", "tech_stack": "C#, .NET 8"}
+        self.assertFalse(
+            _is_relevant_tech_post(prof, "Learn C# Tutorial free online", "C# Tutorial (C Sharp)", "https://www.w3schools.com/cs/index.php")
+        )
+        self.assertTrue(
+            _is_relevant_tech_post(prof, "We are hiring ASP.NET Core Developer in Noida. Send resume to hr@acme.in", "Hiring .NET Dev", "https://linkedin.com/posts/acme-hiring")
+        )
+        self.assertEqual(extract_hr_emails("Contact help@w3schools.com sales@w3schools.com maps@delhivery.com or talent@acme.in"), ["talent@acme.in"])
+
+        # 4. Multilingual confirmation detection (German)
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.set_content("<html><body><h1>Vielen Dank für deine Bewerbung!</h1></body></html>")
+            self.assertTrue(_is_external_application_confirmed(page))
+            browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()

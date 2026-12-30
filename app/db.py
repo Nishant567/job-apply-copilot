@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from .config import (
     DB_PATH,
@@ -166,6 +167,35 @@ def normalize_company_name(company: str) -> str:
     raw = re.sub(r"\([^)]*\)", " ", raw)
     raw = re.sub(r"\b(?:pvt|private|ltd|limited|llc|llp|inc|corp|technologies|solutions|services|india)\b\.?", " ", raw)
     return re.sub(r"[^a-z0-9]+", " ", raw).strip()
+
+
+_TRACKING_QUERY_PARAMS = {
+    "position_in_results",
+    "jobtype",
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "utm_term",
+    "utm_content",
+    "fbclid",
+    "gclid",
+    "ref",
+    "src",
+}
+
+
+def canonical_job_url(url: str) -> str:
+    """Strip volatile tracking query params so repeat searches match the same job row."""
+    raw = (url or "").strip()
+    if not raw or "://" not in raw:
+        return raw
+    try:
+        parsed = urlparse(raw)
+        kept = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=False) if k.lower() not in _TRACKING_QUERY_PARAMS]
+        clean_path = parsed.path.rstrip("/") if parsed.path not in ("", "/") else parsed.path
+        return urlunparse((parsed.scheme, parsed.netloc, clean_path, parsed.params, urlencode(kept), ""))
+    except Exception:
+        return raw
 
 
 def now_local_str() -> str:
@@ -477,10 +507,12 @@ class Database:
 
     def upsert_job(self, job: dict[str, Any]) -> int:
         with self.connect() as conn:
-            job_url = (job.get("job_url") or "").strip()
+            job_url = canonical_job_url(job.get("job_url") or "")
+            raw_url = (job.get("job_url") or "").strip()
             if job_url:
                 existing = conn.execute(
-                    "SELECT id FROM jobs WHERE job_url = ?", (job_url,)
+                    "SELECT id FROM jobs WHERE job_url = ? OR job_url = ?",
+                    (job_url, raw_url),
                 ).fetchone()
                 if existing:
                     job_id = existing["id"]
