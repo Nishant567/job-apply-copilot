@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import imaplib
 import json
 import subprocess
-from datetime import datetime
+from datetime import datetime, timedelta
+from email import message_from_bytes
+from email.header import decode_header
 from typing import Any
 
 from .db import Database
@@ -161,9 +164,95 @@ def _run_gmail_readonly_json(query: str, max_items: int = 20) -> tuple[bool, lis
         return False, []
 
 
+def _decode_mime_header(raw: str) -> str:
+    """Decode RFC 2047 email headers cleanly into readable strings."""
+    if not raw:
+        return ""
+    parts: list[str] = []
+    for chunk, charset in decode_header(raw):
+        if isinstance(chunk, bytes):
+            parts.append(chunk.decode(charset or "utf-8", errors="replace"))
+        else:
+            parts.append(str(chunk))
+    return "".join(parts).strip()
+
+
+def _audit_via_imap(db: Database) -> dict[str, Any]:
+    """Fallback live Sent/Bounce/Reply audit over Gmail IMAP when Gmail plugin CLI is absent."""
+    profile = db.get_profile()
+    user = (profile.get("email") or "").strip()
+    app_pass = (profile.get("gmail_app_password") or "").replace(" ", "").strip()
+    if not user or not app_pass:
+        return {"ok": False}
+
+    since_7d = (datetime.now() - timedelta(days=7)).strftime("%d-%b-%Y")
+    since_2d = (datetime.now() - timedelta(days=2)).strftime("%d-%b-%Y")
+    sent_count = 0
+    bounce_snippets: list[str] = []
+    urgent_replies: list[dict[str, str]] = []
+
+    try:
+        with imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=15) as imap:
+            imap.login(user, app_pass)
+
+            # 1. Count Sent emails in last 7 days
+            for sent_box in ('"[Gmail]/Sent Mail"', '"[Google Mail]/Sent Mail"', "Sent"):
+                st, _ = imap.select(sent_box, readonly=True)
+                if st == "OK":
+                    typ, data = imap.search(None, "SINCE", since_7d)
+                    if typ == "OK" and data and data[0]:
+                        sent_count = len(data[0].split())
+                    break
+
+            # 2. Check INBOX for delivery failures & recent recruiter replies
+            if imap.select("INBOX", readonly=True)[0] == "OK":
+                typ_b, data_b = imap.search(None, "SINCE", since_7d, "FROM", "mailer-daemon")
+                if typ_b == "OK" and data_b and data_b[0]:
+                    for msg_num in data_b[0].split()[-15:]:
+                        ftyp, fdata = imap.fetch(msg_num, "(RFC822.TEXT HEADER.FIELDS (SUBJECT FROM DATE))")
+                        if ftyp == "OK" and fdata:
+                            raw_hdr = b"".join(p[1] for p in fdata if isinstance(p, tuple))
+                            msg_obj = message_from_bytes(raw_hdr)
+                            subj = _decode_mime_header(msg_obj.get("Subject", ""))
+                            body_preview = raw_hdr.decode("utf-8", errors="ignore")[:700].replace("\r", " ").replace("\n", " ")
+                            bounce_snippets.append(f"{subj}: {body_preview[:240]}")
+
+                typ_r, data_r = imap.search(None, "SINCE", since_2d)
+                if typ_r == "OK" and data_r and data_r[0]:
+                    for msg_num in data_r[0].split()[-25:]:
+                        ftyp, fdata = imap.fetch(msg_num, "(BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)])")
+                        if ftyp != "OK" or not fdata or not isinstance(fdata[0], tuple):
+                            continue
+                        hdr = message_from_bytes(fdata[0][1])
+                        frm = _decode_mime_header(hdr.get("From", ""))
+                        subj = _decode_mime_header(hdr.get("Subject", ""))
+                        frm_low = frm.lower()
+                        subj_low = subj.lower()
+                        if user.lower() in frm_low or any(skip in frm_low for skip in ("mailer-daemon", "postmaster", "noreply", "no-reply", "donotreply", "naukri.com", "hostadvice", "tcsion")):
+                            continue
+                        if any(k in subj_low for k in ("re:", "interview", "shortlist", "vacancy", "opening", "dotnet", ".net", "interest", "resume")):
+                            urgent_replies.append(
+                                {
+                                    "id": msg_num.decode(errors="ignore"),
+                                    "from": frm[:120],
+                                    "subject": subj[:140],
+                                    "date": _decode_mime_header(hdr.get("Date", "")),
+                                }
+                            )
+        return {
+            "ok": True,
+            "source": "gmail_imap",
+            "sent_count": sent_count,
+            "bounce_snippets": bounce_snippets,
+            "urgent_replies": urgent_replies,
+        }
+    except Exception:
+        return {"ok": False}
+
+
 def audit_sent_and_replies(db: Database) -> dict[str, Any]:
     """Verify real Sent emails, detect delivery bounces, and flag same-day recruiter replies."""
-    ok_sent, sent_items = _run_gmail_readonly_json("in:sent newer_than:7d", max_items=35)
+    ok_sent, sent_items = _run_gmail_readonly_json("in:sent newer_than:7d", max_items=50)
     ok_bounce, bounce_items = _run_gmail_readonly_json(
         'from:(mailer-daemon OR postmaster) ("undelivered" OR "failed" OR "address not found" OR "bounced") newer_than:7d',
         max_items=20,
@@ -173,29 +262,42 @@ def audit_sent_and_replies(db: Database) -> dict[str, Any]:
         max_items=15,
     )
 
+    audit_source = "gmail_cli" if ok_sent else "db_only"
+    live_sent_count = len(sent_items) if ok_sent else 0
     urgent_replies: list[dict[str, str]] = []
-    for item in reply_items:
-        subj = str(item.get("subject") or "")
-        frm = str(item.get("from") or "")
-        if "mailer-daemon" in frm.lower() or "noreply" in frm.lower() or "naukri.com" in frm.lower():
-            continue
-        urgent_replies.append(
-            {
-                "id": str(item.get("id") or ""),
-                "from": frm[:120],
-                "subject": subj[:140],
-                "date": str(item.get("date") or ""),
-            }
-        )
-
     bounced_snippets = [
-        f"{b.get('subject', '')} {b.get('snippet', '')}"[:160]
+        f"{b.get('subject', '')} {b.get('snippet', '')}"[:240]
         for b in bounce_items
     ]
+
+    if ok_replies:
+        for item in reply_items:
+            subj = str(item.get("subject") or "")
+            frm = str(item.get("from") or "")
+            if any(skip in frm.lower() for skip in ("mailer-daemon", "noreply", "donotreply", "naukri.com")):
+                continue
+            urgent_replies.append(
+                {
+                    "id": str(item.get("id") or ""),
+                    "from": frm[:120],
+                    "subject": subj[:140],
+                    "date": str(item.get("date") or ""),
+                }
+            )
+    elif not ok_sent:
+        imap_res = _audit_via_imap(db)
+        if imap_res.get("ok"):
+            ok_sent = True
+            ok_bounce = True
+            audit_source = "gmail_imap"
+            live_sent_count = int(imap_res.get("sent_count") or 0)
+            bounced_snippets = list(imap_res.get("bounce_snippets") or [])
+            urgent_replies = list(imap_res.get("urgent_replies") or [])
+
     bounced_count = 0
     if bounced_snippets:
         joined = "\n".join(bounced_snippets).lower()
-        for em in db.list_emails(limit=120):
+        for em in db.list_emails(limit=150):
             addr = (em.get("recipient_email") or "").lower()
             if addr and addr in joined and em.get("status") == "sent":
                 db.update_email(int(em["id"]), {"status": "failed", "error_msg": "Detected delivery bounce in Gmail"})
@@ -204,12 +306,13 @@ def audit_sent_and_replies(db: Database) -> dict[str, Any]:
     db_metrics = db.get_360_honest_metrics()
     return {
         "live_gmail_checked": ok_sent,
-        "gmail_sent_7d_count": len(sent_items) if ok_sent else db_metrics["emails_sent_total"],
+        "audit_source": audit_source,
+        "gmail_sent_7d_count": live_sent_count if ok_sent else db_metrics["emails_sent_total"],
         "db_sent_total": db_metrics["emails_sent_total"],
         "db_sent_with_resume": db_metrics["emails_with_resume_total"],
-        "bounced_detected": len(bounce_items) if ok_bounce else db_metrics["emails_failed_bounced"],
+        "bounced_detected": len(bounced_snippets) if ok_bounce else db_metrics["emails_failed_bounced"],
         "bounced_updated_in_db": bounced_count,
-        "bounced_samples": bounced_snippets[:5],
+        "bounced_samples": bounced_snippets[:6],
         "urgent_replies_count": len(urgent_replies),
         "urgent_replies": urgent_replies[:8],
         "checked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
